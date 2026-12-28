@@ -13,6 +13,7 @@ import 'helper/helper_sp.dart';
 import 'http/http_client.dart';
 import 'local_theme.dart';
 part 'local_shop.dart';
+part 'local_sms.dart';
 part 'local_live.dart';
 part 'local_hub.dart';
 part 'local_call.dart';
@@ -93,17 +94,18 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     account = HelperSp.get().getInt('localAccount') ?? 1;
+    if(account==0)account=1;
     start();
   }
 
-  Future<void> start() async {
+  Future<void> start([RowData? verified]) async {
     live.close();
     setState(() {
       data = null;
       error = '';
     });
     try {
-      final result = await api.post('/login', data: {
+      final result = verified ?? await api.post('/login', data: {
         'deviceId': 'local-${account.toString().padLeft(2, '0')}'
       }).checkResponse();
       await HelperSp.get().setString(SPKey.KEY_ACCOUNT_TOKEN, result['token']);
@@ -1011,6 +1013,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                               child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                ListTile(leading:const Icon(Icons.sms_outlined),title:const Text('手机号登录'),onTap:()=>Navigator.pop(c,0)),
                                 for (int i = 1; i <= 2; i++)
                                   ListTile(
                                       title: Text(i == account
@@ -1021,7 +1024,13 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                                                   {'name': '账号 $i'})['name']),
                                       onTap: () => Navigator.pop(c, i))
                               ])));
+                  if (!mounted) return;
                   if (n != null && !busy) {
+                    RowData? verified;
+                    if(n==0){
+                      verified=await Navigator.push<RowData>(context, MaterialPageRoute(builder:(_)=>const _SmsLogin()));
+                      if(verified==null||!mounted)return;
+                    }
                     if (live.enabled &&
                         !await run(() => live.notifications(false))) {
                       return;
@@ -1029,7 +1038,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                     search='';region='';minAge=null;maxAge=null;filter=0;
                     account = n;
                     page = 0;
-                    await start();
+                    await start(verified);
                   }
                 },
                 child: const Text('切换账号'))),
@@ -1154,7 +1163,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
           body: Center(
               child: error.isEmpty
                   ? const CircularProgressIndicator()
-                  : FilledButton(onPressed: start, child: Text(error))));
+                  : FilledButton(onPressed: () {if(account==0)account=1;start();}, child: Text(error))));
     }
     return Scaffold(
         appBar: page == 3 || page == 0

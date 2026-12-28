@@ -117,6 +117,7 @@ class Login2(private val environment: Environment) {
     ): ResponseEntity<BaseResponse<User>> {
         val user = userMapper.selectOne(QueryWrapper<User>().eq("device_id", deviceId), false)
         user?.let {
+            if (it.deviceId.startsWith("sms:")) throw org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"请使用短信登录")
 
             if (it.nickname.isEmpty()) {
                 it.nickname = DefaultUserInfo.generateRandomNickname()

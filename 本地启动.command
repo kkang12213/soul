@@ -26,10 +26,10 @@ if ! nc -z 127.0.0.1 18388; then
 fi
 waitForLocalService 18388 /v1/health
 if ! nc -z 127.0.0.1 14201; then
-  nohup "$JAVA_HOME/bin/java" -jar features.jar --spring.servlet.multipart.max-file-size=5MB --spring.servlet.multipart.max-request-size=6MB --spring.profiles.active=local --spring.config.additional-location=file:./app.properties >>s2.log 2>&1 </dev/null &
+  nohup "$JAVA_HOME/bin/java" -jar sms.jar --spring.servlet.multipart.max-file-size=5MB --spring.servlet.multipart.max-request-size=6MB --spring.profiles.active=local --spring.config.additional-location=file:./app.properties >>s2.log 2>&1 </dev/null &
 fi
 if ! nc -z 127.0.0.1 11024; then
-  nohup "$JAVA_HOME/bin/java" -jar admin-features/sa-admin/target/sa-admin-dev-3.0.0.jar --spring.profiles.active=dev --local.shop.enabled=true --spring.config.additional-location=file:./admin.properties >>admin.log 2>&1 </dev/null &
+  nohup "$JAVA_HOME/bin/java" -jar admin-sms/sa-admin/target/sa-admin-dev-3.0.0.jar --spring.profiles.active=dev --local.shop.enabled=true --spring.config.additional-location=file:./admin.properties >>admin.log 2>&1 </dev/null &
 fi
 if ! nc -z 127.0.0.1 18081; then
   cd "$root/alico-chat-admin/smart-admin-web/javascript-ant-design-vue3"

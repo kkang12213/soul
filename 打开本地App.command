@@ -30,7 +30,7 @@ for attempt in {1..90};do
   sleep 2
 done
 "$adb" -s "$serial" reverse tcp:14201 tcp:14201
-apk="$HOME/.local/share/soul-dev/AlicoChat-交友服务-arm64.apk"
+apk="$HOME/.local/share/soul-dev/AlicoChat-短信登录-arm64.apk"
 "$adb" -s "$serial" reverse tcp:18388 tcp:18388
 function installLocalPackage(){
 local apk="$1" package="$2" installed

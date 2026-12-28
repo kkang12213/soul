@@ -22,6 +22,7 @@ class WebSecurityConfig {
 
         val WHITE_LIST = arrayOf(
             "/v2/register/email",
+            "/local/sms/send", "/local/sms/login",
             "/v2/register",
             "/v2/login",
             "/admin/bridge",

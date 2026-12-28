@@ -174,6 +174,14 @@
             </template></a-table-column>
           </a-table>
         </a-tab-pane>
+        <a-tab-pane key="sms" tab="短信记录">
+          <a-alert message="最近 100 次发送请求。已受理仅表示平台接单，不代表手机已收到。"/>
+          <a-table row-key="id" :data-source="data.sms">
+            <a-table-column title="时间" data-index="created"/>
+            <a-table-column title="手机号" data-index="masked"/>
+            <a-table-column title="阿里云状态"><template #default="{record}">{{ record.state==='accepted'?'已受理':'未确认' }}</template></a-table-column>
+          </a-table>
+        </a-tab-pane>
       </a-tabs>
     </a-spin>
   </a-drawer>
