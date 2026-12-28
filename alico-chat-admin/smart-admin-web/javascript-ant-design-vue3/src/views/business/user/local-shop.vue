@@ -1,0 +1,156 @@
+<template>
+  <a-space wrap>
+    <a-button type="primary" @click="show('gifts')">礼物商城</a-button>
+    <a-button @click="show('members')">会员权益</a-button>
+    <a-button @click="show('media')">图片审核</a-button>
+    <a-button @click="show('orders')">赠送记录</a-button>
+    <a-button @click="show('calls')">通话记录</a-button>
+    <a-button @click="show('deliveries')">离线推送</a-button>
+    <a-button @click="show('recharges')">模拟充值</a-button>
+    <a-button @click="show('profiles')">资料查询</a-button>
+  </a-space>
+  <a-drawer v-model:open="open" title="本地社交管理" width="75%">
+    <template #extra><a-button @click="load">刷新</a-button></template>
+    <a-alert v-if="error" type="error" :message="error" />
+    <a-spin :spinning="loading">
+      <a-tabs v-model:activeKey="tab">
+        <a-tab-pane key="gifts" tab="礼物商城">
+          <a-table row-key="slot" :data-source="data.catalog" :pagination="false">
+            <a-table-column title="礼物" data-index="name" />
+            <a-table-column title="金币单价"><template #default="{record}">
+              <a-input-number v-model:value="record.price" :precision="0" :min="1" :max="100000" />
+            </template></a-table-column>
+            <a-table-column title="会员专属"><template #default="{record}">
+              <a-switch v-model:checked="record.premium" :checked-value="1" :un-checked-value="0" />
+            </template></a-table-column>
+            <a-table-column title="上架"><template #default="{record}">
+              <a-switch v-model:checked="record.enabled" :checked-value="1" :un-checked-value="0" />
+            </template></a-table-column>
+            <a-table-column title="背包持有量" data-index="stock" />
+            <a-table-column title="操作"><template #default="{record}">
+              <a-button @click="save(record)">保存</a-button>
+            </template></a-table-column>
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="members" tab="会员权益">
+          <a-alert message="有效会员享受徽章、签到双倍和专属礼物购买权。时间按本机时区显示。" />
+          <a-list :data-source="data.members">
+            <template #renderItem="{item}">
+              <a-list-item>
+                <a-list-item-meta :title="item.nickname + ' · ID ' + item.uid" :description="item.active ? '有效会员' : '未开通或已过期'" />
+                <a-space>
+                  <a-date-picker v-model:value="item.date" show-time value-format="X" />
+                  <a-button :disabled="!item.date" @click="save({uid:item.uid,expiry:Number(item.date)})">保存有效期</a-button>
+                  <a-popconfirm title="确认取消该用户会员？" @confirm="save({uid:item.uid,expiry:0})">
+                    <a-button danger :disabled="!item.active">取消会员</a-button>
+                  </a-popconfirm>
+                </a-space>
+              </a-list-item>
+            </template>
+          </a-list>
+        </a-tab-pane>
+        <a-tab-pane key="media" tab="图片审核">
+          <a-list :data-source="data.media">
+            <template #renderItem="{item}">
+              <a-list-item>
+                <a-space>
+                  <a-image v-if="photos[item.media]" :width="96" :src="photos[item.media]" />
+                  <a-button v-else @click="preview(item.media)">查看图片</a-button>
+                  ID {{ item.uid }} · {{ item.target==='post'?'动态':'头像' }} · {{ item.posted }}
+                </a-space>
+                <a-popconfirm title="移除后不可恢复，确认移除？" @confirm="save({media:item.media})">
+                  <a-button danger>移除</a-button>
+                </a-popconfirm>
+              </a-list-item>
+            </template>
+          </a-list>
+        </a-tab-pane>
+        <a-tab-pane key="orders" tab="赠送记录">
+          <a-table :data-source="data.orders">
+            <a-table-column title="赠送时间" data-index="sent" />
+            <a-table-column title="赠送人 ID" data-index="sender" />
+            <a-table-column title="收礼人 ID" data-index="recipient" />
+            <a-table-column title="礼物" data-index="body" />
+            <a-table-column title="金币价值" data-index="price" />
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="calls" tab="通话记录">
+          <a-table :data-source="data.calls">
+            <a-table-column title="发起时间" data-index="started" />
+            <a-table-column title="主叫 ID" data-index="caller" />
+            <a-table-column title="被叫 ID" data-index="callee" />
+            <a-table-column title="类型"><template #default="{record}">{{ types[record.mode] }}</template></a-table-column>
+            <a-table-column title="状态"><template #default="{record}">{{ states[record.state] }}</template></a-table-column>
+            <a-table-column title="接通时长（秒）" data-index="seconds" />
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="deliveries" tab="离线推送">
+          <a-alert message="已发布表示通知服务已接收。在线客户端已经确认的事件不会重复推送。" />
+          <a-table :data-source="data.deliveries">
+            <a-table-column title="时间" data-index="created" />
+            <a-table-column title="接收 ID" data-index="recipient" />
+            <a-table-column title="类型"><template #default="{record}">{{ types[record.kind] }}</template></a-table-column>
+            <a-table-column title="投递结果"><template #default="{record}">{{ states[record.state] }}</template></a-table-column>
+            <a-table-column title="发布次数" data-index="attempts" />
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="recharges" tab="模拟充值">
+          <a-alert message="仅展示本地模拟订单，未发生实际支付。" />
+          <a-table row-key="id" :data-source="data.recharges">
+            <a-table-column title="流水号" data-index="id" />
+            <a-table-column title="时间" data-index="stamp" />
+            <a-table-column title="用户 ID" data-index="uid" />
+            <a-table-column title="模拟方式"><template #default="{record}">{{ channels[record.channel] }}</template></a-table-column>
+            <a-table-column title="模拟金额（元）" data-index="yuan" />
+            <a-table-column title="到账金币" data-index="amount" />
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="profiles" tab="资料查询">
+          <a-table row-key="uid" :data-source="data.profiles">
+            <a-table-column title="用户 ID" data-index="uid" />
+            <a-table-column title="昵称" data-index="nickname" />
+            <a-table-column title="年龄" data-index="age" />
+            <a-table-column title="身高（厘米）" data-index="height" />
+            <a-table-column title="职业" data-index="profession" />
+            <a-table-column title="体重（公斤）" data-index="weight" />
+          </a-table>
+        </a-tab-pane>
+      </a-tabs>
+    </a-spin>
+  </a-drawer>
+</template>
+<script setup>
+import {ref} from 'vue';
+import {message} from 'ant-design-vue';
+import {getRequest,postRequest} from '/@/lib/axios.js';
+const channels={wechat:'微信支付',alipay:'支付宝',legacy:'未指定'};
+const types={message:'新消息',voice:'语音',video:'视频'};
+const states={ringing:'响铃中',connecting:'接通中',connected:'通话中',ended:'已结束',interrupted:'已中断',failed:'失败',declined:'已拒绝',cancelled:'已取消',missed:'未接听',seen:'在线确认',pending:'待投递',published:'已发布',unbound:'未绑定'};
+const open=ref(false), tab=ref('gifts'), data=ref({}), photos=ref({}), loading=ref(false), error=ref('');
+function show(key) {
+  tab.value=key;
+  open.value=true;
+  load();
+}
+async function load() {
+  loading.value=true;
+  error.value='';
+  try {
+    const res=await getRequest('/localShop/summary');
+    data.value=res.data;
+    photos.value={};
+    data.value.members.forEach(m=>m.date=m.expiry?String(m.expiry):undefined);
+  } catch(e) {
+    error.value=e.msg || '加载失败，请刷新重试';
+  } finally {loading.value=false;}
+}
+async function preview(key) {
+  const res=await getRequest('/localShop/photo/'+key);
+  photos.value[key]=res.data;
+}
+async function save(change) {
+  await postRequest('/localShop/change',change);
+  message.success('已保存');
+  await load();
+}
+</script>

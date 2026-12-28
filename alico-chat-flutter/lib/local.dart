@@ -1,0 +1,1347 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
+import 'dart:math';
+import 'dart:io' show File;
+import 'package:image_picker/image_picker.dart';
+import 'helper/helper_image_picker.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'helper/helper_sp.dart';
+import 'http/http_client.dart';
+import 'local_theme.dart';
+part 'local_shop.dart';
+part 'local_live.dart';
+part 'local_call.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await HelperSp.init();
+  HttpClient.init();
+  HttpClient.dio.options = BaseOptions(
+      baseUrl: 'http://127.0.0.1:14201',
+      connectTimeout: const Duration(seconds: 5),
+      receiveTimeout: const Duration(seconds: 8),
+      contentType: HttpClient.FORM);
+  runApp(MaterialApp(
+      theme: theme, debugShowCheckedModeBanner: false, home: const Social()));
+}
+
+typedef RowData = Map<String, dynamic>;
+final api = HttpClient.dio;
+
+class Social extends StatefulWidget {
+  const Social({super.key});
+  @override
+  State<Social> createState() => _SocialState();
+}
+
+class _SocialState extends State<Social> with WidgetsBindingObserver {
+  late final live = _Live(this);
+  void redraw() {
+    if (mounted) setState(() {});
+  }
+
+  void expired() {
+    if (mounted) {
+      setState(() {
+        data = null;
+        error = '会话已失效，点击重新登录';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    live.close();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      live.connect();
+    }
+    if (state == AppLifecycleState.paused && !live.calling) {
+      live.close();
+    }
+  }
+
+  String search = "";
+  int page = 0, filter = 0, id = 0, account = 1;
+  String name = '', error = '';
+  bool busy = false;
+  RowData? data;
+  List posts = [];
+  final tabs = ['首页', '动态', '消息', '我的'];
+  final symbols = [
+    Icons.home_rounded,
+    Icons.explore_rounded,
+    Icons.chat_bubble_rounded,
+    Icons.person_rounded
+  ];
+  List get users => data!['users'];
+  int get goldCount => data!['gold'];
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    account = HelperSp.get().getInt('localAccount') ?? 1;
+    start();
+  }
+
+  Future<void> start() async {
+    live.close();
+    setState(() {
+      data = null;
+      error = '';
+    });
+    try {
+      final result = await api.post('/login', data: {
+        'deviceId': 'local-${account.toString().padLeft(2, '0')}'
+      }).checkResponse();
+      await HelperSp.get().setString(SPKey.KEY_ACCOUNT_TOKEN, result['token']);
+      await HelperSp.get().setInt('localAccount', account);
+      id = result['userId'];
+      name = result['nickname'];
+      await load();
+      if (mounted) live.connect();
+    } catch (e) {
+      if (mounted) setState(() => error = '无法连接本地服务，请检查端口转发后重试');
+    }
+  }
+
+  Future<void> load() async {
+    final home = await api.get('/local/home');
+    final feed = await api.get('/v2/blog', queryParameters: {
+      'sort': '0',
+      'online': '0',
+      'page': 1,
+      'limit': 50
+    }).checkResponse();
+    if (mounted) {
+      setState(() {
+        data = home.data;
+        name = data!['profile']['name'];
+        final visiblePhotos = {for (final m in data!['photos']) m['post']};
+        posts = (feed['list'] as List)
+            .where((p) =>
+                p['content'].isNotEmpty ||
+                visiblePhotos.contains(p['activityId']))
+            .toList();
+      });
+    }
+  }
+
+  void toast(String s) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(s)));
+    }
+  }
+
+  Future<bool> run(Future<void> Function() fn) async {
+    if (busy) return false;
+    busy = true;
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      if (e is DioException && e.response?.statusCode == 401) {
+        if (mounted) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          setState(() {
+            data = null;
+            error = '会话已失效，点击重新登录';
+          });
+        }
+        return false;
+      }
+      toast(e is FormatException
+          ? e.message
+          : e is DioException && e.response?.statusCode == 400
+              ? e.response!.data['message']
+              : '请求失败，请刷新后重试');
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  Future<void> action(String kind,
+      {int peer = 0, String value = '', int price = 0, String? channel}) async {
+    await api.post('/local/action', data: {
+      'kind': kind,
+      if(channel!=null) 'channel':channel,
+      'price': price,
+      'peer': peer,
+      'value': value,
+      'requestId': DateTime.now().microsecondsSinceEpoch.toString()
+    });
+  }
+
+  Future<void> chat(RowData user) async {
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => _Conversation(user: user, owner: this)));
+    await run(load);
+  }
+
+  Set<String> interests(Map u) => (u['interests'] as String? ?? '')
+      .split(',')
+      .where((s) => s.isNotEmpty)
+      .toSet();
+  String intro(Map u) =>
+      (u['bio'] ?? '').isNotEmpty ? u['bio'] : tags[u['uid'] % 10];
+  Set<String> common(Map u) =>
+      interests(data!['profile']).intersection(interests(u));
+
+  bool get vip => data!['profile']['member'] == 1;
+  Map person(int uid) => uid == id
+      ? data!['profile']
+      : users.firstWhere((u) => u['uid'] == uid, orElse: () => {});
+  Widget personName(int uid, String label) => Text.rich(
+      TextSpan(children: [
+        TextSpan(text: label),
+        if (person(uid)['member'] == 1)
+          const TextSpan(text: '  ♛ VIP', style: badge)
+      ]),
+      style: titleStyle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis);
+  Widget picture(String key, {bool avatar = false}) {
+    final url =
+        Uri.parse(api.options.baseUrl).resolve('/local/media/$key').toString();
+    final headers = {
+      'Authorization':
+          'Bearer ${HelperSp.get().getString(SPKey.KEY_ACCOUNT_TOKEN)}'
+    };
+    Widget image(bool zoom) => Image.network(url,
+        headers: headers,
+        fit: zoom ? BoxFit.contain : BoxFit.cover,
+        width: zoom
+            ? null
+            : avatar
+                ? avatarSize
+                : postSize,
+        height: zoom
+            ? null
+            : avatar
+                ? avatarSize
+                : postSize,
+        errorBuilder: (_, e, stack) => const Icon(Icons.broken_image_outlined));
+    return GestureDetector(
+        onTap: () => showDialog(
+            context: context,
+            builder: (c) => GestureDetector(
+                onTap: () => Navigator.pop(c),
+                child: InteractiveViewer(child: Center(child: image(true))))),
+        child: ClipRRect(
+            borderRadius: BorderRadius.circular(gap), child: image(false)));
+  }
+
+  Widget portrait(int uid) {
+    final key = person(uid)['avatar'] ?? '';
+    return RegExp(
+                r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+            .hasMatch(key)
+        ? picture(key, avatar: true)
+        : face(uid);
+  }
+
+  Future<void> upload(XFile file, String target,
+      {String text = '', int peer = 0}) async {
+    if (await file.length() > 5 * 1024 * 1024) {
+      throw const FormatException('请选择 5 MB 以内的图片');
+    }
+    await api.post('/local/media',
+        data: FormData.fromMap({
+          'file': await MultipartFile.fromFile(file.path, filename: file.name),
+          'target': target,
+          'peer': peer,
+          'text': text
+        }),
+        options: Options(contentType: 'multipart/form-data'));
+  }
+
+  Future<void> changeAvatar() async {
+    final file = await HelperImagePicker.selectImage();
+    if (file != null) {
+      await run(() async {
+        await upload(file, 'avatar');
+        await load();
+        toast('头像已更新');
+      });
+    }
+  }
+
+  Future<void> membership() async {
+    final expiry = DateTime.fromMillisecondsSinceEpoch(
+        (data!['profile']['expiry'] as int) * 1000);
+    final open = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => SafeArea(
+            child: SingleChildScrollView(
+                child: Padding(
+                    padding: const EdgeInsets.all(pad),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      giftArt(12, avatarSize),
+                      Text(vip ? 'VIP 会员' : '开通 VIP 会员', style: heading),
+                      Text(
+                          vip
+                              ? '有效期至 ${expiry.toString().substring(0, 16)}'
+                              : '本地模拟 · 30 天 · 不会扣费',
+                          style: sub),
+                      const ListTile(
+                          leading: Icon(Icons.workspace_premium, color: gold),
+                          title: Text('昵称专属会员徽章')),
+                      const ListTile(
+                          leading: Icon(Icons.paid, color: gold),
+                          title: Text('每日签到双倍金币'),
+                          subtitle: Text('未签到时领取 20 金币，当日不重复领取')),
+                      const ListTile(
+                          leading: Icon(Icons.card_giftcard, color: gold),
+                          title: Text('解锁会员专属礼物')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(c, !vip),
+                          child: Text(vip ? '知道了' : '模拟开通 30 天'))
+                    ])))));
+    if (open == true) {
+      await run(() async {
+        await action('模拟开通');
+        await load();
+      });
+    }
+  }
+
+  Future<void> shop([int? peer]) async {
+    if (!await run(load) || !mounted) return;
+    final slot = await showModalBottomSheet<int>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => _Shop(this, peer));
+    if (slot != null && mounted) {
+      play(slot);
+      await run(load);
+    }
+  }
+
+  final effects = <int>[];
+  void play(int slot) {
+    if (!mounted || MediaQuery.disableAnimationsOf(context)) return;
+    effects.add(slot);
+    if (effects.length > 1) return;
+    void next() {
+      late OverlayEntry entry;
+      entry = OverlayEntry(
+          builder: (_) => Positioned.fill(
+                  child: _Burst(effects.first, () {
+                entry.remove();
+                effects.removeAt(0);
+                if (effects.isNotEmpty && mounted) next();
+              })));
+      Overlay.of(context).insert(entry);
+    }
+
+    next();
+  }
+
+  Future<void> edit() async {
+    String nick = name, bio = data!['profile']['bio'] ?? '';
+    final profile = data!['profile'];
+    final extra = <String,String>{
+      for (final key in ['birthday','height','profession','weight'])
+        key: profile[key] ?? ''
+    };
+    const labels = {'height':'身高（厘米）','profession':'职业','weight':'体重（公斤）'};
+    final chosen = interests(data!['profile']);
+    final save = await showDialog<bool>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+            builder: (c, update) => AlertDialog(
+                    title: const Text('编辑资料'),
+                    content: SingleChildScrollView(
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                      TextFormField(
+                          initialValue: nick,
+                          maxLength: 20,
+                          onChanged: (s) => update(() => nick = s),
+                          decoration: const InputDecoration(labelText: '昵称')),
+                      TextFormField(
+                          initialValue: bio,
+                          maxLength: 80,
+                          onChanged: (s) => bio = s,
+                          decoration: const InputDecoration(labelText: '个性签名')),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(extra['birthday']!.isEmpty ? '选择生日' : extra['birthday']!),
+                        subtitle: const Text('对外只展示年龄',style:sub),
+                        trailing: extra['birthday']!.isEmpty ? null : IconButton(
+                          tooltip:'清除生日',icon:const Icon(Icons.close),
+                          onPressed:()=>update(()=>extra['birthday']='')),
+                        onTap: () async {
+                          final date = await showDatePicker(context:c, firstDate:DateTime(1900),
+                            lastDate:DateTime.now(),initialDate:DateTime.tryParse(extra['birthday']!) ?? DateTime(2000));
+                          if(date!=null && c.mounted) update(()=>extra['birthday']=date.toIso8601String().split('T').first);
+                        }),
+                      for(final key in labels.keys)
+                        TextFormField(initialValue:extra[key],
+                          decoration:InputDecoration(labelText:labels[key]),
+                          maxLength:key=='profession'?30:3,
+                          keyboardType:key=='profession'?TextInputType.text:TextInputType.number,
+                          onChanged:(v)=>update(()=>extra[key]=v.trim()),
+                          autovalidateMode:AutovalidateMode.onUserInteraction,
+                          validator:(v)=>key=='profession'||v==null||v.isEmpty||RegExp(r'^[1-9][0-9]{0,2}$').hasMatch(v)?null:'请输入正整数'),
+                      Wrap(spacing: gap, children: [
+                        for (final t in ['摄影', '音乐', '旅行', '电影', '运动', '阅读'])
+                          FilterChip(
+                              label: Text(t),
+                              selected: chosen.contains(t),
+                              onSelected: (v) => update(() {
+                                    if (v) {
+                                      chosen.add(t);
+                                    } else {
+                                      chosen.remove(t);
+                                    }
+                                  }))
+                      ])
+                    ])),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(c),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: nick.trim().isEmpty || ['height','weight'].any((k)=>extra[k]!.isNotEmpty&&!RegExp(r'^[1-9][0-9]{0,2}$').hasMatch(extra[k]!))
+                              ? null
+                              : () => Navigator.pop(c, true),
+                          child: const Text('保存'))
+                    ])));
+    if (save == true) {
+      await run(() async {
+        await api.post('/local/profile',
+            data: {...extra, 'name': nick, 'bio': bio, 'interests': chosen.join(',')});
+        await load();
+      });
+    }
+  }
+
+  Future<void> comment(Map p) async {
+    String message = '';
+    final body = await showDialog<String>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+            builder: (c, update) => AlertDialog(
+                    title: const Text('写评论'),
+                    content: TextField(
+                        autofocus: true,
+                        maxLength: 255,
+                        onChanged: (s) => update(() => message = s.trim())),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(c),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: message.isEmpty
+                              ? null
+                              : () => Navigator.pop(c, message),
+                          child: const Text('发表'))
+                    ])));
+    if (body != null) {
+      await run(() async {
+        await api.post('/v1/activityComment', data: {
+          'activity_id': p['activityId'],
+          'comment': body,
+          'commentType': 1
+        }).checkResponse();
+        await load();
+      });
+    }
+  }
+
+  Future<void> records() async {
+    final items = data!['presents'];
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (c) => Scaffold(
+                appBar: AppBar(title: const Text('礼物记录')),
+                body: items.isEmpty
+                    ? const Center(child: Text('还没有收送礼物'))
+                    : ListView(children: [
+                        for (final g in items)
+                          ListTile(
+                              leading: const Icon(Icons.card_giftcard,
+                                  color: accent),
+                              title: Text(
+                                  '${g['sender'] == id ? '送给' : '来自'} ${g['name']} · ${g['body']}'),
+                              subtitle: Text(g['stamp']),
+                              trailing: Text("${g['cost']} 金币",
+                                  style: const TextStyle(color: gold)))
+                      ]))));
+  }
+
+  Future<void> connections(bool fans) async {
+    final list = users.where((u) => u[fans ? 'fan' : 'following'] > 0).toList();
+    final who = await showModalBottomSheet<RowData>(
+        context: context,
+        builder: (c) => SafeArea(
+                child: ListView(shrinkWrap: true, children: [
+              ListTile(title: Text(fans ? '关注我的人' : '我的关注', style: titleStyle)),
+              if (list.isEmpty) const ListTile(title: Text('暂无记录', style: sub)),
+              for (final u in list)
+                ListTile(
+                    leading: portrait(u['uid']),
+                    title: Text(u['name']),
+                    subtitle: Text(intro(u)),
+                    onTap: () => Navigator.pop(c, u))
+            ])));
+    if (who != null) {
+      await profile(who);
+    }
+  }
+
+  Future<void> profile(RowData u) async {
+    final uid = u['uid'];
+    final go = await showModalBottomSheet<bool>(
+        context: context,
+        builder: (c) => SafeArea(
+            child: Padding(
+                padding: const EdgeInsets.all(pad),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  portrait(uid),
+                  personName(uid, u['name']),
+                  if(details(u).isNotEmpty) Text(details(u),style:sub),
+                  Text('ID $uid · ${intro(u)}', style: sub),
+                  Text(
+                      common(u).isEmpty
+                          ? interests(u).join(' · ')
+                          : '共同兴趣 · ${common(u).join(' · ')}',
+                      style: const TextStyle(color: lilac)),
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: Text(u['following'] > 0 ? '取消关注' : '关注')),
+                  const SizedBox(height: pad),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('打招呼'))
+                ]))));
+    if (go == false) {
+      await run(() async {
+        await api
+            .post('/v1/people/like', data: {'user_id': uid}).checkResponse();
+        await load();
+      });
+    }
+    if (go == true) await chat(u);
+  }
+
+  String details(Map u) => [
+    if(u['age']!=null) "${u['age']}岁",
+    if((u['height']??'')!='') "${u['height']}cm",
+    if((u['profession']??'')!='') u['profession'],
+    if((u['weight']??'')!='') "${u['weight']}kg"
+  ].join(' | ');
+
+  Future<void> findPeople() async {
+    var draft = search;
+    final result = await showDialog<String>(context:context,builder:(c)=>AlertDialog(
+      title:const Text('搜索用户'),
+      content:TextFormField(initialValue:search,autofocus:true,
+        decoration:const InputDecoration(hintText:'昵称、ID 或职业'),
+        textInputAction:TextInputAction.search,onChanged:(v)=>draft=v,
+        onFieldSubmitted:(v)=>Navigator.pop(c,v)),
+      actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('取消')),
+        FilledButton(onPressed:()=>Navigator.pop(c,draft),child:const Text('搜索'))]));
+    if(result!=null&&mounted) setState((){search=result.trim().toLowerCase();filter=0;});
+  }
+
+  Widget people(bool inbox) {
+    final list = users
+        .where((u) => inbox
+            ? u['lastId'] != null
+            : switch (filter) {
+                2 => u['following'] > 0,
+                3 => u['sex'] == 1,
+                4 => u['sex'] == 2,
+                _ => true
+              })
+        .toList();
+    if (!inbox && search.isNotEmpty) {
+      list.removeWhere((u)=>![u['name'],u['uid'],u['profession']].any((v)=>(v??'').toString().toLowerCase().contains(search)));
+    }
+    if (!inbox && filter == 1) {
+      list.sort((a, b) => b['uid'].compareTo(a['uid']));
+    }
+    if (!inbox && filter == 0) {
+      list.sort((a, b) => a['uid'].compareTo(b['uid']));
+    }
+    return Column(children: [
+      if (!inbox)
+        Row(children: [
+          for (int i = 0; i < 2; i++)
+            Expanded(
+                child: InkWell(
+                    onTap: () {
+                      final pool = users
+                          .where((u) => i == 0
+                              ? common(u).isNotEmpty
+                              : u['lastId'] == null)
+                          .toList();
+                      if (pool.isEmpty) {
+                        toast(i == 0 ? '暂无共同兴趣，去我的页面编辑兴趣吧' : '已经和所有人聊过啦');
+                        return;
+                      }
+                      pool.shuffle(Random());
+                      if (i == 0) {
+                        pool.sort((a, b) =>
+                            common(b).length.compareTo(common(a).length));
+                      }
+                      profile(pool.first);
+                    },
+                    child: Padding(
+                        padding: EdgeInsets.only(right: i == 0 ? gap : 0),
+                        child: box(
+                            Row(children: [
+                              Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                    Text(i == 0 ? '兴趣匹配' : '认识新人',
+                                        style: titleStyle),
+                                    Text(i == 0 ? '共同爱好' : '第一次问好', style: sub)
+                                  ])),
+                              giftArt(i == 0 ? 8 : 9, thumb)
+                            ]),
+                            colors: warmCard))))
+        ]),
+      if (inbox)
+        InkWell(
+            onTap: () => shop(),
+            child: box(
+                Row(children: [
+                  giftArt(8, thumb),
+                  const Expanded(
+                      child:
+                          Center(child: Text('大胆说出你的心意', style: titleStyle))),
+                  giftArt(14, thumb)
+                ]),
+                colors: [tones.first, tones[1]])),
+      if (!inbox)
+        Row(children: [
+          for (int i = 0; i < 3; i++)
+            InkWell(
+                onTap: () => setState(() => filter = i),
+                child: Padding(
+                    padding: const EdgeInsets.only(right: pad),
+                    child: Column(children: [
+                      Text(['推荐', '新人', '心动'][i],
+                          style: i == filter ? titleStyle : sub),
+                      Container(
+                          margin: const EdgeInsets.only(top: smallGap),
+                          width: pad,
+                          height: indicatorHeight,
+                          color: i == filter ? accent : Colors.transparent)
+                    ]))),
+          const Spacer(),
+          IconButton(tooltip:'搜索用户',onPressed:findPeople,icon:const Icon(Icons.search,color:muted)),
+          PopupMenuButton<int>(
+              tooltip: '筛选',
+              initialValue: filter,
+              onSelected: (i) => setState(() => filter = i),
+              itemBuilder: (_) => const [
+                    PopupMenuItem(value: 0, child: Text('全部')),
+                    PopupMenuItem(value: 3, child: Text('男生')),
+                    PopupMenuItem(value: 4, child: Text('女生'))
+                  ],
+              icon: Icon(Icons.tune, color: filter > 2 ? accent : muted))
+        ]),
+      if (!inbox && search.isNotEmpty)
+        InputChip(label:Text(list.isEmpty?'未找到匹配的用户':search,overflow:TextOverflow.ellipsis),
+          onDeleted:()=>setState(()=>search='')),
+      if (list.isEmpty && (inbox || search.isEmpty))
+        const Padding(
+            padding: EdgeInsets.all(pad),
+            child: Text('这里还没有人，去推荐看看吧', style: sub)),
+      for (final u in list)
+        ListTile(
+            contentPadding: EdgeInsets.zero,
+            minTileHeight: rowHeight,
+            onTap: () => inbox ? chat(u) : profile(u),
+            leading: portrait(u['uid']),
+            title: personName(u['uid'], u['name']),
+            subtitle: !inbox && details(u).isNotEmpty ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,children:[
+              Text(details(u),maxLines:1,overflow:TextOverflow.ellipsis,style:tileText),
+              Text(intro(u),maxLines:1,overflow:TextOverflow.ellipsis,style:sub)
+            ]) : Text(
+                inbox
+                    ? (u['giftCost'] > 0
+                        ? '🎁 ${u['lastText']}'
+                        : u['lastText'])
+                    : intro(u),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: sub),
+            trailing: inbox
+                ? Text(u['stamp'], style: sub)
+                : TextButton.icon(
+                    onPressed: () => chat(u),
+                    icon: const Icon(Icons.chat_bubble_rounded,
+                        size: pad, color: lilac),
+                    label: const Text('私聊', style: tileText)))
+    ]);
+  }
+
+  Future<void> compose() async {
+    String draft = '';
+    XFile? photo;
+    final body = await showDialog<String>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+            builder: (c, update) => AlertDialog(
+                    title: const Text('发布动态'),
+                    content: SingleChildScrollView(
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                      TextField(
+                          maxLength: 255,
+                          maxLines: 3,
+                          onChanged: (v) => update(() => draft = v),
+                          decoration:
+                              const InputDecoration(hintText: '分享今天的小事…')),
+                      if (photo != null)
+                        Image.file(File(photo!.path), height: avatarSize * 2),
+                      TextButton.icon(
+                          icon: const Icon(Icons.photo),
+                          label: Text(photo == null ? '选择图片' : '移除图片'),
+                          onPressed: () async {
+                            if (photo != null) {
+                              update(() => photo = null);
+                              return;
+                            }
+                            final file = await HelperImagePicker.selectImage();
+                            if (c.mounted) update(() => photo = file);
+                          })
+                    ])),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(c),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: photo == null && draft.trim().isEmpty
+                              ? null
+                              : () => Navigator.pop(c, draft.trim()),
+                          child: const Text('发布'))
+                    ])));
+    if (body == null) return;
+    await run(() async {
+      if (photo != null) {
+        await upload(photo!, 'post', text: body);
+      } else {
+        await api.post('/v2/pubBlog/talk', data: {
+          'images[]': '',
+          'content': body,
+          'disableComment': 0,
+          'enableHide': 0,
+          'positionCity': '本地'
+        }).checkResponse();
+      }
+      await load();
+    });
+  }
+
+  Widget feed() => Column(children: [
+        if (posts.isEmpty) const Text('还没有动态，分享第一条吧'),
+        for (final p in posts)
+          box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              portrait(p['userId']),
+              const SizedBox(width: gap),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    personName(p['userId'], p['nickname']),
+                    if(details(person(p['userId'])).isNotEmpty)
+                      Text(details(person(p['userId'])),style:sub),
+                    Text(p['createAt'], style: sub)
+                  ]))
+            ]),
+            const SizedBox(height: pad),
+            if (p['content'].isNotEmpty) Text(p['content'], style: titleStyle),
+            for (final m in data!['photos'])
+              if (m['post'] == p['activityId'])
+                Padding(
+                    padding: const EdgeInsets.only(top: gap),
+                    child: picture(m['media'])),
+            for (final item in p['comments'] ?? [])
+              Padding(
+                  padding: const EdgeInsets.only(top: gap),
+                  child: Text("${item['username']}：${item['comment']}",
+                      style: sub)),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              TextButton.icon(
+                  onPressed: () => run(() async {
+                        await api.post('/v1/activityLike', data: {
+                          'activity_id': p['activityId']
+                        }).checkResponse();
+                        await load();
+                      }),
+                  icon:
+                      Icon(p['liked'] ? Icons.favorite : Icons.favorite_border),
+                  label: Text('${p['likeCount']}')),
+              TextButton(
+                  onPressed: () => comment(p),
+                  child: Text("评论 ${p['commentCount'] ?? 0}")),
+              if (p['userId'] != id)
+                TextButton(
+                    onPressed: () =>
+                        chat(users.firstWhere((u) => u['uid'] == p['userId'])),
+                    child: const Text('私聊'))
+            ])
+          ]))
+      ]);
+  Future<void> recharge() async {
+    int choice = 0;
+    const channels = {'wechat':'微信支付','alipay':'支付宝'};
+    String channel = 'wechat';
+    final prices = data!['prices'];
+    final records = data!['recharges'] as List;
+    final packs = data!['packs'];
+    final amount = await Navigator.push<int>(
+        context,
+        MaterialPageRoute(
+            builder: (c) => StatefulBuilder(
+                builder: (c, update) => Scaffold(
+                    appBar: AppBar(
+                        backgroundColor: walletColors.first,
+                        title: const Text('账户余额'),
+                        actions:[TextButton(style:TextButton.styleFrom(foregroundColor:callIcon),
+                          onPressed:()=>showModalBottomSheet<void>(context:c,builder:(_)=>SafeArea(
+                            child:ListView(shrinkWrap:true,children:[
+                              const ListTile(title:Text('模拟充值记录 · 最近30笔')),
+                              if(records.isEmpty) const ListTile(title:Text('暂无充值记录')),
+                              for(final r in records) ListTile(
+                                title:Text("${channels[r['channel']]??'未指定'} · ¥${r['yuan']}"),
+                                subtitle:Text("#${r['id']}  ${r['stamp']}"),
+                                trailing:Text("+${r['amount']} 金币",style:tileText))
+                            ]))),child:const Text('充值记录'))]),
+                    bottomNavigationBar: SafeArea(
+                        child: Padding(
+                            padding: const EdgeInsets.all(gap),
+                            child: FilledButton(
+                                onPressed: () =>
+                                    Navigator.pop(c, packs[choice]),
+                                child: Text('立即模拟充值 · ¥${prices[choice]}')))),
+                    body: ListView(children: [
+                      Container(
+                          padding: const EdgeInsets.all(pad),
+                          decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: walletColors)),
+                          child: Row(children: [
+                            Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                  Text('$goldCount', style: heading),
+                                  const Text('我的金币')
+                                ])),
+                            giftArt(9, avatarSize)
+                          ])),
+                      Padding(
+                          padding: const EdgeInsets.all(pad),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('选择充值数量', style: titleStyle),
+                                const SizedBox(height: smallGap),
+                                GridView.count(
+                                    shrinkWrap: true,
+                                    physics:
+                                        const NeverScrollableScrollPhysics(),
+                                    crossAxisCount: 3,
+                                    mainAxisSpacing: gap,
+                                    crossAxisSpacing: gap,
+                                    mainAxisExtent: packHeight,
+                                    children: [
+                                      for (int i = 0; i < packs.length; i++)
+                                        InkWell(
+                                            onTap: () =>
+                                                update(() => choice = i),
+                                            child: Container(
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                    color: panel,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            radius),
+                                                    border: Border.all(
+                                                        color: choice == i
+                                                            ? gold
+                                                            : panel)),
+                                                child: FittedBox(child:Column(
+                                                  mainAxisSize:MainAxisSize.min,children:[
+                                                  Text('${packs[i]} 🪙',style:tileText),
+                                                  Text('¥${prices[i]}',style:sub)
+                                                ]))))
+                                    ]),
+                                const SizedBox(height: smallGap),
+                                const Text('请选择支付方式',style:sub),
+                                Wrap(children:[for(final e in channels.entries)
+                                  ChoiceChip(label:Text(e.value,style:paymentText),checkmarkColor:accent,
+                                    selectedColor:warmCard.first,selected:channel==e.key,
+                                    onSelected:(_)=>update(()=>channel=e.key))]),
+                                const SizedBox(height:gap),
+                                const Text('本地测试 · 模拟充值，不会扣款，金币不可提现。',
+                                    style: sub),
+                                const SizedBox(height: smallGap),
+                              ]))
+                    ])))));
+    if (amount != null) {
+      await run(() async {
+        await action('模拟充值', value: '$amount',channel:channel);
+        await load();
+        toast('已模拟充值 $amount 金币');
+      });
+    }
+  }
+
+  Widget mine() => Column(children: [
+        ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: '更换头像',
+                onPressed: changeAvatar,
+                icon: Stack(children: [
+                  IgnorePointer(child: portrait(id)),
+                  const Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: Icon(Icons.camera_alt, size: pad))
+                ])),
+            title: personName(id, name),
+            onTap: edit,
+            subtitle: Text('ID $id  ·  编辑资料', style: sub),
+            trailing: TextButton(
+                onPressed: () async {
+                  final n = await showModalBottomSheet<int>(
+                      context: context,
+                      builder: (c) => SafeArea(
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                for (int i = 1; i <= 2; i++)
+                                  ListTile(
+                                      title: Text(i == account
+                                          ? name
+                                          : users.firstWhere(
+                                              (u) => u['uid'] == 69 + i,
+                                              orElse: () =>
+                                                  {'name': '账号 $i'})['name']),
+                                      onTap: () => Navigator.pop(c, i))
+                              ])));
+                  if (n != null && !busy) {
+                    if (live.enabled &&
+                        !await run(() => live.notifications(false))) {
+                      return;
+                    }
+                    account = n;
+                    page = 0;
+                    await start();
+                  }
+                },
+                child: const Text('切换账号'))),
+        InkWell(
+            onTap: membership,
+            child: box(
+                Row(children: [
+                  const Icon(Icons.diamond, color: bg),
+                  const SizedBox(width: gap),
+                  Expanded(
+                      child: Text(vip ? 'VIP 会员 · 权益生效中' : 'VIP 会员 · 解锁专属权益',
+                          style: titleStyle.copyWith(color: bg))),
+                  const Icon(Icons.chevron_right, color: bg)
+                ]),
+                colors: vipColors)),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+          for (final stat in [
+            (
+              '关注',
+              users.where((u) => u['following'] > 0).length,
+              () => connections(false)
+            ),
+            (
+              '粉丝',
+              users.where((u) => u['fan'] > 0).length,
+              () => connections(true)
+            ),
+            ('金币', goldCount, recharge),
+            ('礼物', data!['presents'].length as int, records)
+          ])
+            TextButton(
+                onPressed: stat.$3,
+                child: Column(children: [
+                  Text('${stat.$2}',
+                      style: titleStyle.copyWith(color: Colors.white)),
+                  Text(stat.$1, style: micro)
+                ]))
+        ]),
+        box(Column(children: [
+          Row(children: [
+            const Expanded(child: Text('每日签到', style: titleStyle)),
+            FilledButton(
+                onPressed: data!['signed']
+                    ? null
+                    : () => run(() async {
+                          await action('签到');
+                          await load();
+                        }),
+                child: Text(data!['signed']
+                    ? '已签到'
+                    : vip
+                        ? '签到 +20'
+                        : '签到 +10'))
+          ]),
+          const SizedBox(height: gap),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            for (int i = 0; i < 7; i++)
+              Column(children: [
+                Container(
+                    padding: const EdgeInsets.all(smallGap),
+                    decoration: BoxDecoration(
+                        color: gold,
+                        borderRadius: BorderRadius.circular(smallGap)),
+                    child: Text(
+                        data!['week'][i]
+                            ? ' ✓ '
+                            : vip
+                                ? '+20'
+                                : '+10',
+                        style: micro.copyWith(color: bg))),
+                Text('周${'一二三四五六日'[i]}', style: sub)
+              ])
+          ])
+        ])),
+        Row(children: [
+          Expanded(
+              child: InkWell(
+                  onTap: recharge,
+                  child: box(Row(children: [
+                    const Icon(Icons.paid, color: gold),
+                    const SizedBox(width: gap),
+                    Expanded(child: Text('充值 · $goldCount', style: tileText))
+                  ])))),
+          const SizedBox(width: gap),
+          Expanded(
+              child: InkWell(
+                  onTap: () => shop(),
+                  child: box(Row(children: [
+                    giftArt(9, 28),
+                    const Text(' 礼物商城', style: tileText)
+                  ]))))
+        ]),
+        InkWell(
+            onTap: records,
+            child: box(
+                Row(children: [
+                  giftArt(8),
+                  const Expanded(child: Text('  大胆说出你的心意', style: titleStyle)),
+                  const Icon(Icons.chevron_right)
+                ]),
+                colors: [tones[0], tones[1]])),
+        SwitchListTile(
+            title: const Text('离线通知'),
+            subtitle: const Text('由本机 ntfy 接收，切换账号后需重新开启', style: sub),
+            value: live.enabled,
+            onChanged: (v) => run(() => live.notifications(v))),
+        const ListTile(title: Text('金币明细', style: titleStyle)),
+        if (data!['ledger'].isEmpty) const Text('暂无收支记录', style: sub),
+        for (final l in data!['ledger'])
+          ListTile(
+              title: Text(l['kind']),
+              trailing: Text('${l['amount'] > 0 ? '+' : ''}${l['amount']}',
+                  style: const TextStyle(color: gold)))
+      ]);
+  @override
+  Widget build(BuildContext context) {
+    if (data == null) {
+      return Scaffold(
+          body: Center(
+              child: error.isEmpty
+                  ? const CircularProgressIndicator()
+                  : FilledButton(onPressed: start, child: Text(error))));
+    }
+    return Scaffold(
+        appBar: page == 3 || page == 0
+            ? null
+            : AppBar(
+                centerTitle: false,
+                title: Text(page == 2 && !live.online ? '消息 · 重连中' : tabs[page],
+                    style: heading),
+                actions: [
+                    if (page == 2)
+                      IconButton(
+                          onPressed: () => run(live.history),
+                          icon: const Icon(Icons.history),
+                          tooltip: '通话记录'),
+                    IconButton(
+                        onPressed: () => run(load),
+                        icon: const Icon(Icons.refresh),
+                        tooltip: '刷新')
+                  ]),
+        floatingActionButton: page == 1
+            ? FloatingActionButton(
+                onPressed: compose, child: const Icon(Icons.edit))
+            : null,
+        body: SafeArea(
+            child: RefreshIndicator(
+                onRefresh: () => run(load),
+                child: ListView(
+                    key: ValueKey(page),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(pad),
+                    children: [
+                      switch (page) {
+                        0 => people(false),
+                        1 => feed(),
+                        2 => people(true),
+                        _ => mine()
+                      }
+                    ]))),
+        bottomNavigationBar: NavigationBar(
+            selectedIndex: page,
+            onDestinationSelected: (i) {
+              setState(() => page = i);
+              run(load);
+            },
+            destinations: [
+              for (int i = 0; i < 4; i++)
+                NavigationDestination(
+                    icon: Icon(symbols[i], color: i == page ? accent : muted),
+                    label: tabs[i])
+            ]));
+  }
+}
+
+class _Conversation extends StatefulWidget {
+  final RowData user;
+  final _SocialState owner;
+  const _Conversation({required this.user, required this.owner});
+  @override
+  State<_Conversation> createState() => _ConversationState();
+}
+
+class _ConversationState extends State<_Conversation> {
+  final input = TextEditingController();
+  List? messages;
+  bool refreshAgain = false;
+  bool failed = false, sending = false, reading = false;
+  int get peer => widget.user['uid'];
+  _SocialState get owner => widget.owner;
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+    owner.live.thread = this;
+  }
+
+  @override
+  void dispose() {
+    if (owner.live.thread == this) owner.live.thread = null;
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    if (reading) {
+      refreshAgain = true;
+      return;
+    }
+    reading = true;
+    try {
+      final res =
+          await api.get('/local/thread', queryParameters: {'peer': peer});
+      if (mounted) {
+        setState(() {
+          if (messages != null) {
+            final latest = messages!.isEmpty ? 0 : messages!.first['id'];
+            for (final m in (res.data as List).reversed) {
+              if (m['id'] > latest && m['sender'] == peer && m['cost'] > 0) {
+                final art = (owner.data!['catalog'] as List)
+                    .where((g) => g['name'] == m['body']);
+                if (art.isNotEmpty) owner.play(art.first['slot']);
+              }
+            }
+          }
+          messages = res.data;
+          failed = false;
+        });
+      }
+    } on DioException {
+      if (mounted) setState(() => failed = true);
+    } finally {
+      reading = false;
+      if (refreshAgain && mounted) {
+        refreshAgain = false;
+        refresh();
+      }
+    }
+  }
+
+  Future<void> send() async {
+    final value = input.text.trim();
+    if (sending || value.isEmpty) return;
+    setState(() => sending = true);
+    final ok = await owner.run(() async {
+      await owner.action('聊天', peer: peer, value: value);
+      await refresh();
+    });
+    if (!mounted) return;
+    if (ok) input.clear();
+    setState(() => sending = false);
+  }
+
+  Future<void> gifts() async {
+    await owner.shop(peer);
+    if (mounted) await refresh();
+  }
+
+  Future<void> image() async {
+    final file = await HelperImagePicker.selectImage();
+    if (file != null && mounted) {
+      await owner.run(() async {
+        await owner.upload(file, 'chat', peer: peer);
+        await refresh();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+      appBar:
+          AppBar(title: owner.personName(peer, widget.user['name']), actions: [
+        IconButton(
+            tooltip: '语音通话',
+            onPressed: () => owner.live.start(peer, 'voice'),
+            icon: const Icon(Icons.call)),
+        IconButton(
+            tooltip: '视频通话',
+            onPressed: () => owner.live.start(peer, 'video'),
+            icon: const Icon(Icons.videocam))
+      ]),
+      body: SafeArea(
+          child: Column(children: [
+        if (failed)
+          TextButton(onPressed: refresh, child: const Text('消息加载失败，点击重试')),
+        Expanded(
+            child: messages == null
+                ? Center(
+                    child: failed
+                        ? const SizedBox()
+                        : const CircularProgressIndicator())
+                : messages!.isEmpty
+                    ? const Center(child: Text('发送第一条消息吧', style: sub))
+                    : ListView.builder(
+                        reverse: true,
+                        padding: const EdgeInsets.all(pad),
+                        itemCount: messages!.length,
+                        itemBuilder: (c, i) {
+                          final m = messages![i];
+                          final mine = m['sender'] == owner.id;
+                          return Column(children: [
+                            if (i == messages!.length - 1 ||
+                                messages![i + 1]['stamp'] != m['stamp'])
+                              Padding(
+                                  padding: const EdgeInsets.all(gap),
+                                  child: Text(m['stamp'], style: micro)),
+                            Row(
+                                textDirection: mine
+                                    ? TextDirection.rtl
+                                    : TextDirection.ltr,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox.square(
+                                      dimension: thumb,
+                                      child: FittedBox(
+                                          child: owner.portrait(m['sender']))),
+                                  const SizedBox(width: gap),
+                                  Flexible(
+                                      child: Container(
+                                          constraints: BoxConstraints(
+                                              maxWidth:
+                                                  MediaQuery.sizeOf(c).width *
+                                                      chatWidth),
+                                          margin: const EdgeInsets.only(
+                                              bottom: gap),
+                                          padding: const EdgeInsets.all(gap),
+                                          decoration: BoxDecoration(
+                                              color: mine ? accent : panel,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      radius)),
+                                          child: m['media'] != null
+                                              ? owner.picture(m['media'])
+                                              : m['cost'] > 0
+                                                  ? Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                          for (final g in owner
+                                                              .data!['catalog'])
+                                                            if (g['name'] ==
+                                                                m['body'])
+                                                              giftArt(
+                                                                  g['slot']),
+                                                          Text(
+                                                              "${m['body']} · ${m['cost']} 金币",
+                                                              style: tileText
+                                                                  .copyWith(
+                                                                      color: mine
+                                                                          ? bg
+                                                                          : gold))
+                                                        ])
+                                                  : Text(m['body'],
+                                                      style: TextStyle(
+                                                          color: mine
+                                                              ? bg
+                                                              : Colors.white))))
+                                ])
+                          ]);
+                        })),
+        Row(children: [
+          IconButton(
+              onPressed: sending ? null : gifts,
+              icon: const Icon(Icons.card_giftcard, color: accent),
+              tooltip: '礼物'),
+          IconButton(
+              onPressed: sending ? null : image,
+              icon: const Icon(Icons.photo_outlined),
+              tooltip: '发送图片'),
+          Expanded(
+              child: TextField(
+                  controller: input,
+                  enabled: !sending,
+                  maxLength: 500,
+                  decoration:
+                      const InputDecoration(hintText: '说点什么…', counterText: ''),
+                  onSubmitted: (_) => send())),
+          IconButton(
+              onPressed: sending ? null : () => send(),
+              icon: const Icon(Icons.send, color: accent),
+              tooltip: '发送')
+        ])
+      ])));
+}
