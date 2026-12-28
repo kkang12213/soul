@@ -25,6 +25,8 @@ import java.time.format.DateTimeFormatter
 @RestController
 @RequestMapping("/v2")
 class Blog2 {
+    @Autowired(required=false)
+    private var localHub:LocalHub?=null
 
     @Autowired
     lateinit var carouselMapper: CarouselMapper
@@ -67,6 +69,7 @@ class Blog2 {
         val activities = activityMapper.selectPage(
             Page(page, limit),
             QueryWrapper<Activity>().apply {
+                if(localHub!=null) eq("is_hidden",0)
                 eq("user_id", id)
                 orderByDesc("create_at")
             }
@@ -170,6 +173,7 @@ class Blog2 {
     fun getBlogArticle(@PathVariable id: Long): BaseResponse<JSONObject> {
 
         val activity = activityMapper.selectById(id)
+        if(localHub!=null && (activity==null || activity.isHidden!=0)) throw org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND)
         val customUser = JWTUtil.getSecurityUser()
 
         return BaseResponse<JSONObject>().apply {
@@ -279,6 +283,7 @@ class Blog2 {
         val activities = activityMapper.selectPage(
             Page(page, limit),
             QueryWrapper<Activity>().apply {
+                if(localHub!=null) eq("is_hidden",0)
                 if (sex != 0) eq("sex", sex)
                 if (city.isNotEmpty() && city != "0") eq("position_city", city)
                 if (label.isNotEmpty() && label != "DEFAULT") eq("label_code", label)

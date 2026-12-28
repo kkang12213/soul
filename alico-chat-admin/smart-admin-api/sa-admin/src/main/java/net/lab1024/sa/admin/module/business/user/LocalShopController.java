@@ -41,8 +41,14 @@ public class LocalShopController {
         result.put("members", db.queryForList("SELECT user_id AS uid,nickname,avatar,vip_expire_time AS expiry, IF(vip=1 AND vip_expire_time>UNIX_TIMESTAMP(),1,0) AS active FROM oc_user ORDER BY user_id"));
         result.put("media", db.queryForList("SELECT media_id AS media,owner_id AS uid,target,created_at AS posted FROM local_media WHERE target IN ('avatar','post') AND photo IS NOT NULL ORDER BY created_at DESC LIMIT 60"));
         result.put("orders", db.queryForList("SELECT sender,recipient,body,gift_cost AS price,created_at AS sent FROM local_message WHERE gift_cost>0 ORDER BY id DESC LIMIT 100"));
+        result.put("features",db.queryForList("SELECT feature,title,enabled FROM local_feature ORDER BY feature"));
+        result.put("posts",db.queryForList("SELECT activity_id AS id,user_id AS uid,content,CAST(is_hidden AS UNSIGNED) AS hidden FROM oc_activity ORDER BY activity_id DESC LIMIT 200"));
+        result.put("cases", db.queryForList("SELECT id,owner,peer,kind,note,state,reply,created FROM local_case ORDER BY state='pending' DESC,id DESC LIMIT 500"));
+        result.put("invites", db.queryForList("SELECT uid,inviter,bound FROM local_invite WHERE inviter IS NOT NULL ORDER BY bound DESC"));
+        result.put("notices", db.queryForList("SELECT id,body,active,created FROM local_notice ORDER BY id DESC LIMIT 100"));
+        result.put("overview", db.queryForMap("SELECT (SELECT COUNT(*) FROM oc_user) AS users,(SELECT COUNT(*) FROM local_case WHERE state='pending') AS pending,(SELECT COUNT(*) FROM local_invite WHERE inviter IS NOT NULL) AS invited,(SELECT COUNT(*) FROM local_call WHERE state='connected') AS calls"));
         result.put("recharges", db.queryForList("SELECT l.id,l.user_id AS uid,l.amount,r.channel,r.yuan,DATE_FORMAT(l.created_at,'%Y-%m-%d %H:%i') AS stamp FROM local_recharge r JOIN local_ledger l ON l.id=r.ledger_id ORDER BY l.id DESC LIMIT 100"));
-        result.put("profiles", db.queryForList("SELECT u.user_id AS uid,u.nickname,i.height,i.weight,i.profession,TIMESTAMPDIFF(YEAR,NULLIF(i.birthday,''),CURDATE()) AS age FROM oc_user u JOIN oc_user_info i ON u.user_id=i.user_id ORDER BY u.user_id DESC"));
+        result.put("profiles", db.queryForList("SELECT u.user_id AS uid,u.nickname,i.live_city AS city,i.height,i.weight,i.profession,TIMESTAMPDIFF(YEAR,NULLIF(i.birthday,''),CURDATE()) AS age FROM oc_user u JOIN oc_user_info i ON u.user_id=i.user_id ORDER BY u.user_id DESC"));
         result.put("calls", db.queryForList("SELECT caller,callee,mode,state,started_at AS started,TIMESTAMPDIFF(SECOND,connected_at,COALESCE(ended_at,NOW())) AS seconds FROM local_call ORDER BY started_at DESC LIMIT 100"));
         result.put("deliveries", db.queryForList("SELECT recipient,kind,state,attempts,created_at AS created FROM local_delivery ORDER BY id DESC LIMIT 100"));
         return ResponseDTO.ok(result);
@@ -96,7 +102,9 @@ public class LocalShopController {
 
     public static class Change {
         public Integer slot, price, enabled, premium, uid;
-        public Long expiry;
+        public Long expiry, caseId, noticeId;
+        public String decision, reply, notice, feature;
+        public Integer postId;
         public String media;
     }
 
@@ -104,7 +112,21 @@ public class LocalShopController {
     public ResponseDTO<String> change(@RequestBody Change form) {
         if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
         int count;
-        if (form.media != null) {
+        if(form.feature!=null || form.postId!=null) {
+            if(!Arrays.asList(0,1).contains(form.enabled)) return ResponseDTO.userErrorParam("状态无效");
+            if(form.feature!=null) count=db.update("UPDATE local_feature SET enabled=? WHERE feature=?",form.enabled,form.feature);
+            else count=db.update("UPDATE oc_activity SET is_hidden=? WHERE activity_id=?",1-form.enabled,form.postId);
+        } else if (form.caseId != null) {
+            if (!Arrays.asList("approved","rejected").contains(form.decision) || form.reply==null || form.reply.trim().isEmpty() || form.reply.length()>200)
+                return ResponseDTO.userErrorParam("请选择处理结果并填写回复");
+            count=db.update("UPDATE local_case SET state=?,reply=?,reviewed=NOW() WHERE id=? AND state='pending'",form.decision,form.reply.trim(),form.caseId);
+            if (count==0) return ResponseDTO.userErrorParam("工单已处理或不存在，请刷新");
+        } else if (form.noticeId != null) {
+            count=db.update("UPDATE local_notice SET active=0 WHERE id=? AND active=1",form.noticeId);
+        } else if (form.notice != null) {
+            if (form.notice.trim().isEmpty() || form.notice.length()>300) return ResponseDTO.userErrorParam("请输入1至300字公告");
+            count=db.update("INSERT INTO local_notice(body) VALUES (?)",form.notice.trim());
+        } else if (form.media != null) {
             count = db.update("UPDATE local_media m LEFT JOIN oc_user u ON u.user_id=m.owner_id AND u.avatar=? AND m.target='avatar' SET m.photo=NULL,u.avatar='' WHERE m.media_id=? AND m.target IN ('avatar','post') AND m.photo IS NOT NULL",form.media,form.media);
         } else if (form.uid != null && form.expiry != null) {
             if (form.expiry != 0 && (form.expiry <= System.currentTimeMillis()/1000 || form.expiry > 4102444800L))

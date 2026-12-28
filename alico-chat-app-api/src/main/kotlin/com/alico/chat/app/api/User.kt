@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.*
 @RestController
 @RequestMapping("v1")
 class User {
+    @Autowired(required=false)
+    private var localHub:LocalHub?=null
 
     @Autowired
     lateinit var userLikeMapper: UserLikeMapper
@@ -77,6 +79,7 @@ class User {
         if (current == userId || userMapper.selectById(userId) == null) {
             return BaseResponse(code = ResponseCode.FAIL, message = "关注对象无效")
         }
+        localHub?.allowed(current,userId)
         userLikeMapper.selectOne(QueryWrapper<UserLike>().eq("user_id", current).eq("like_user_id", userId), false)?.let {
             userLikeMapper.deleteById(it.id)
             return BaseResponse<JSONObject>().apply {

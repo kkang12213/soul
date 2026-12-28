@@ -114,6 +114,10 @@ class _Live {
     if (!owner.mounted) return;
     final type = event['type'];
     if (type == 'ping') return;
+    if (type == 'refresh') {
+      unawaited(sync());
+      return;
+    }
     if (type == 'expired') {
       close();
       Navigator.of(owner.context).popUntil((r) => r.isFirst);

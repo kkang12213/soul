@@ -13,7 +13,7 @@ import java.time.ZoneId
 @RestController
 @Profile("local")
 @RequestMapping("/local")
-class LocalSocial(private val push: LocalPush, private val publisher: org.springframework.context.ApplicationEventPublisher, private val db: JdbcTemplate) {
+class LocalSocial(private val hub:LocalHub, private val push: LocalPush, private val publisher: org.springframework.context.ApplicationEventPublisher, private val db: JdbcTemplate) {
     private val packs = listOf(800, 1710, 5220, 11880, 26820, 53820, 115200, 268920, 449820)
     private val prices = listOf(8,19,58,132,298,598,1280,2988,4998)
     private fun me() = JWTUtil.getSecurityUser()?.user?.userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
@@ -27,7 +27,7 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
     @Transactional
     fun profile(@RequestParam name: String, @RequestParam bio: String, @RequestParam interests: String,
                 @RequestParam(required=false) birthday:String?, @RequestParam(required=false) height:String?,
-                @RequestParam(required=false) weight:String?, @RequestParam(required=false) profession:String?): Map<String,Boolean> {
+                @RequestParam(required=false) weight:String?, @RequestParam(required=false) city:String?, @RequestParam(required=false) profession:String?): Map<String,Boolean> {
         if (name.isBlank() || name.length > 20 || bio.length > 80 || interests.length > 100) reject("资料长度无效")
         val id = me()
         if (!birthday.isNullOrEmpty()) {
@@ -37,12 +37,13 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
         for (number in listOf(height,weight)) {
             if (!number.isNullOrEmpty() && !number.matches(Regex("[1-9][0-9]{0,2}"))) reject("身高体重需填写正整数")
         }
+        if ((city?.length ?: 0)>30) reject("城市名称过长")
         if ((profession?.length ?: 0)>30) reject("职业过长")
         db.update("UPDATE oc_user SET nickname=? WHERE user_id=?",name.trim(),id)
         db.update("""INSERT INTO oc_user_info(user_id,`describe`,act_clas_name) VALUES (?,?,?)
             ON DUPLICATE KEY UPDATE `describe`=?,act_clas_name=?""",id,bio,interests,bio,interests)
         db.update("""UPDATE oc_user_info SET birthday=COALESCE(?,birthday),height=COALESCE(?,height),
-            weight=COALESCE(?,weight),profession=COALESCE(?,profession) WHERE user_id=?""",birthday,height,weight,profession,id)
+            weight=COALESCE(?,weight),profession=COALESCE(?,profession),live_city=COALESCE(?,live_city) WHERE user_id=?""",birthday,height,weight,profession,city,id)
         return mapOf("saved" to true)
     }
 
@@ -51,29 +52,29 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
     fun home(): Map<String,Any> {
         val id = me()
         wallet(id)
-        val people = db.queryForList("""SELECT u.user_id AS uid,u.nickname AS name,u.avatar,u.vip_expire_time AS expiry,IF(u.vip=1 AND u.vip_expire_time>UNIX_TIMESTAMP(),1,0) AS member,u.sex,TIMESTAMPDIFF(YEAR,NULLIF(i.birthday,''),CURDATE()) AS age,i.height,i.weight,i.profession,i.`describe` AS bio,i.act_clas_name AS interests,
+        val people = db.queryForList("""SELECT u.user_id AS uid,u.nickname AS name,u.avatar,u.vip_expire_time AS expiry,IF(u.vip=1 AND u.vip_expire_time>UNIX_TIMESTAMP(),1,0) AS member,u.sex,TIMESTAMPDIFF(YEAR,NULLIF(i.birthday,''),CURDATE()) AS age,i.height,i.weight,i.live_city AS city,i.profession,i.`describe` AS bio,i.act_clas_name AS interests,
             (SELECT COUNT(*) FROM oc_like_user f WHERE f.user_id=? AND f.like_user_id=u.user_id) AS following,
             (SELECT COUNT(*) FROM oc_like_user f WHERE f.user_id=u.user_id AND f.like_user_id=?) AS fan,
             m.gift_cost AS giftCost,
-            m.body AS lastText,m.id AS lastId,DATE_FORMAT(m.created_at,'%H:%i') AS stamp
+            IF(EXISTS(SELECT 1 FROM local_recalled WHERE message=m.id),'消息已撤回',m.body) AS lastText,m.id AS lastId,DATE_FORMAT(m.created_at,'%H:%i') AS stamp
             FROM oc_user u LEFT JOIN oc_user_info i ON i.user_id=u.user_id LEFT JOIN local_message m ON m.id=(
-            SELECT MAX(x.id) FROM local_message x WHERE
-            (x.sender=? AND x.recipient=u.user_id) OR (x.sender=u.user_id AND x.recipient=?))
-            WHERE u.user_id<>? ORDER BY m.id DESC,u.user_id""", id,id,id,id,id)
+            SELECT MAX(x.id) FROM local_message x WHERE NOT EXISTS(SELECT 1 FROM local_hidden WHERE owner=? AND message=x.id) AND (
+            (x.sender=? AND x.recipient=u.user_id) OR (x.sender=u.user_id AND x.recipient=?)))
+            WHERE u.user_id<>? ORDER BY m.id DESC,u.user_id""", id,id,id,id,id,id)
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val signedDays = db.queryForList("SELECT request_id FROM local_ledger WHERE user_id=? AND kind='签到' ORDER BY id DESC LIMIT 7",String::class.java,id)
-        return mapOf("profile" to db.queryForMap("""SELECT i.birthday,i.height,i.weight,i.profession,u.nickname AS name,u.avatar,u.vip_expire_time AS expiry,IF(u.vip=1 AND u.vip_expire_time>UNIX_TIMESTAMP(),1,0) AS member,i.`describe` AS bio,i.act_clas_name AS interests
+        return mapOf("profile" to db.queryForMap("""SELECT i.birthday,i.height,i.weight,i.live_city AS city,i.profession,u.nickname AS name,u.avatar,u.vip_expire_time AS expiry,IF(u.vip=1 AND u.vip_expire_time>UNIX_TIMESTAMP(),1,0) AS member,i.`describe` AS bio,i.act_clas_name AS interests
             FROM oc_user u LEFT JOIN oc_user_info i ON u.user_id=i.user_id WHERE u.user_id=?""",id),
             "week" to (1..7).map { "day-" + today.plusDays((it-today.dayOfWeek.value).toLong()) in signedDays },
             "presents" to db.queryForList("""SELECT m.sender,m.body,m.gift_cost AS cost,u.nickname AS name,u.avatar,u.vip_expire_time AS expiry,IF(u.vip=1 AND u.vip_expire_time>UNIX_TIMESTAMP(),1,0) AS member,DATE_FORMAT(m.created_at,'%m-%d %H:%i') AS stamp
             FROM local_message m JOIN oc_user u ON u.user_id=IF(m.sender=?,m.recipient,m.sender)
             WHERE (m.sender=? OR m.recipient=?) AND m.gift_cost>0 ORDER BY m.id DESC LIMIT 100""",id,id,id),
-            "users" to people, "packs" to packs, "prices" to prices,
+            "hub" to hub.summary(id),"users" to people, "packs" to packs, "prices" to prices,
             "recharges" to db.queryForList("SELECT l.id,l.user_id AS uid,l.amount,r.channel,r.yuan,DATE_FORMAT(l.created_at,'%Y-%m-%d %H:%i') AS stamp FROM local_recharge r JOIN local_ledger l ON l.id=r.ledger_id WHERE l.user_id=? ORDER BY l.id DESC LIMIT 30",id),
             "catalog" to db.queryForList("SELECT slot,name,price,premium,enabled FROM local_gift ORDER BY slot"),
             "bag" to db.queryForList("""SELECT g.slot,g.name,b.paid AS price,b.quantity FROM local_bag b
               JOIN local_gift g ON g.slot=b.slot WHERE b.user_id=? AND b.quantity>0 ORDER BY g.slot,b.paid""",id),
-            "photos" to db.queryForList("SELECT ref_id AS post,media_id AS media FROM local_media WHERE target='post' AND photo IS NOT NULL ORDER BY ref_id DESC LIMIT 50"),
+            "photos" to db.queryForList("SELECT ref_id AS post,media_id AS media FROM local_media WHERE target='post' AND photo IS NOT NULL AND EXISTS (SELECT 1 FROM oc_activity WHERE activity_id=ref_id AND is_hidden=0) ORDER BY ref_id DESC LIMIT 50"),
             "gold" to db.queryForObject("SELECT gold FROM oc_user_wallet WHERE user_id=?",Long::class.java,id),
             "ledger" to db.queryForList("SELECT kind,amount,request_id AS ref FROM local_ledger WHERE user_id=? ORDER BY id DESC LIMIT 30",id),
             "signed" to (db.queryForList("SELECT id FROM local_ledger WHERE user_id=? AND request_id=?",id,day()).isNotEmpty()))
@@ -82,11 +83,15 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
     @GetMapping("/thread")
     fun thread(@RequestParam peer: Int): List<Map<String,Any?>> {
         val id = me()
-        return db.queryForList("""SELECT id,sender,body,gift_cost AS cost,
-            (SELECT media_id FROM local_media WHERE target='chat' AND ref_id=local_message.id AND photo IS NOT NULL) AS media,
+        return db.queryForList("""SELECT id,sender,IF(r.message IS NULL,body,'消息已撤回') AS body,gift_cost AS cost,
+            IF(r.message IS NULL,0,1) AS recalled,
+            IF(EXISTS(SELECT 1 FROM local_receipt WHERE owner=recipient AND peer=sender AND seen>=local_message.id),1,0) AS seen,
+            (SELECT media_id FROM local_media WHERE target='chat' AND ref_id=local_message.id AND r.message IS NULL AND photo IS NOT NULL) AS media,
             DATE_FORMAT(created_at,'%H:%i') AS stamp
-            FROM local_message WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 100""",
-            id,peer,peer,id)
+            FROM local_message LEFT JOIN local_recalled r ON r.message=local_message.id
+            WHERE NOT EXISTS(SELECT 1 FROM local_hidden WHERE owner=? AND message=local_message.id)
+            AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) ORDER BY id DESC LIMIT 100""",
+            id,id,peer,peer,id)
     }
 
     @PostMapping("/action")
@@ -97,6 +102,7 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
         if (!requestId.matches(Regex("[0-9]{10,24}"))) reject("请求编号无效")
         val key = if (kind == "签到") day() else requestId
         val chat = kind in listOf("聊天","送礼","背包赠送")
+        if(chat) hub.allowed(id,peer)
         if (chat && (peer == id || value.isBlank() || value.length > 500 ||
             db.queryForList("SELECT user_id FROM oc_user WHERE user_id=?",peer).isEmpty())) reject("收件人或内容无效")
         wallet(id)
@@ -120,6 +126,7 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
                 cost = price
             }
         }
+        if(kind=="模拟充值") hub.requireEnabled("recharge")
         val amount = when (kind) {
             "签到" -> if(vip) 20 else 10
             "模拟充值" -> value.toIntOrNull()?.takeIf { it in packs } ?: reject("档位无效")
@@ -127,7 +134,9 @@ class LocalSocial(private val push: LocalPush, private val publisher: org.spring
             "背包赠送","聊天" -> 0
             "模拟开通" -> {
                 if (vip) reject("当前会员仍有效")
-                db.update("UPDATE oc_user SET vip=1,vip_expire_time=UNIX_TIMESTAMP()+2592000 WHERE user_id=?",id)
+                val days=value.ifEmpty { "30" }.toIntOrNull()?.takeIf { it in listOf(30,90,365) } ?: reject("会员期限无效")
+                hub.requireEnabled("vip$days")
+                db.update("UPDATE oc_user SET vip=1,vip_expire_time=UNIX_TIMESTAMP()+? WHERE user_id=?",days*86400,id)
                 0
             }
             else -> reject("操作无效")

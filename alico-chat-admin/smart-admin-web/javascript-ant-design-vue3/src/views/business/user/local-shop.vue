@@ -8,6 +8,7 @@
     <a-button @click="show('deliveries')">离线推送</a-button>
     <a-button @click="show('recharges')">模拟充值</a-button>
     <a-button @click="show('profiles')">资料查询</a-button>
+    <a-button @click="show('cases')">运营中心</a-button>
   </a-space>
   <a-drawer v-model:open="open" title="本地社交管理" width="75%">
     <template #extra><a-button @click="load">刷新</a-button></template>
@@ -109,10 +110,68 @@
           <a-table row-key="uid" :data-source="data.profiles">
             <a-table-column title="用户 ID" data-index="uid" />
             <a-table-column title="昵称" data-index="nickname" />
+            <a-table-column title="城市" data-index="city" />
             <a-table-column title="年龄" data-index="age" />
             <a-table-column title="身高（厘米）" data-index="height" />
             <a-table-column title="职业" data-index="profession" />
             <a-table-column title="体重（公斤）" data-index="weight" />
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="cases" tab="运营中心">
+          <a-space v-if="data.overview" wrap>
+            <a-tag>用户 {{ data.overview.users }}</a-tag><a-tag color="orange">待办 {{ data.overview.pending }}</a-tag>
+            <a-tag>邀请绑定 {{ data.overview.invited }}</a-tag><a-tag>通话中 {{ data.overview.calls }}</a-tag>
+          </a-space>
+          <a-alert message="本地模拟审核，不代表核验真实身份、发放奖励或完成资金结算。举报通过仅表示受理。" />
+          <a-table row-key="id" :data-source="data.cases">
+            <a-table-column title="申请人" data-index="owner"/>
+            <a-table-column title="类型" data-index="kind"/>
+            <a-table-column title="对象 ID" data-index="peer"/>
+            <a-table-column title="说明" data-index="note"/>
+            <a-table-column title="处理结果"><template #default="{record}">
+              <template v-if="record.state==='pending'">
+                <a-input v-model:value="record.reply" placeholder="填写回复" :maxlength="200"/>
+                <a-button type="link" :disabled="!record.reply.trim()" @click="save({caseId:record.id,decision:'approved',reply:record.reply})">通过</a-button>
+                <a-button type="link" danger :disabled="!record.reply.trim()" @click="save({caseId:record.id,decision:'rejected',reply:record.reply})">拒绝</a-button>
+              </template>
+              <span v-else>{{ record.state==='approved'?'已通过':'已拒绝' }} · {{ record.reply }}</span>
+            </template></a-table-column>
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="invites" tab="邀请关系">
+          <a-table row-key="uid" :data-source="data.invites">
+            <a-table-column title="用户 ID" data-index="uid"/>
+            <a-table-column title="邀请人 ID" data-index="inviter"/>
+            <a-table-column title="绑定时间" data-index="bound"/>
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="notices" tab="系统公告">
+          <a-space><a-input v-model:value="notice" :maxlength="300" placeholder="填写本地公告"/>
+            <a-button :disabled="!notice.trim()" @click="publishNotice">发布公告</a-button></a-space>
+          <a-table row-key="id" :data-source="data.notices">
+            <a-table-column title="内容" data-index="body"/>
+            <a-table-column title="操作"><template #default="{record}">
+              <a-button v-if="record.active" @click="save({noticeId:record.id})">撤下</a-button><span v-else>已撤下</span>
+            </template></a-table-column>
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="features" tab="功能配置">
+          <a-alert message="仅管理本地模拟功能。关闭套餐不影响已开通的有效期，关闭通话不打断已接通的线路。"/>
+          <a-table row-key="feature" :data-source="data.features" :pagination="false">
+            <a-table-column title="功能" data-index="title"/>
+            <a-table-column title="允许新操作"><template #default="{record}">
+              <a-switch :checked="record.enabled===1" @change="v=>save({feature:record.feature,enabled:v?1:0})"/>
+            </template></a-table-column>
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="posts" tab="动态管理">
+          <a-table row-key="id" :data-source="data.posts">
+            <a-table-column title="动态 ID" data-index="id"/>
+            <a-table-column title="发布者" data-index="uid"/>
+            <a-table-column title="正文" data-index="content"/>
+            <a-table-column title="可见性"><template #default="{record}">
+              <a-button @click="save({postId:record.id,enabled:record.hidden?1:0})">{{ record.hidden?'恢复展示':'下架动态' }}</a-button>
+            </template></a-table-column>
           </a-table>
         </a-tab-pane>
       </a-tabs>
@@ -123,6 +182,11 @@
 import {ref} from 'vue';
 import {message} from 'ant-design-vue';
 import {getRequest,postRequest} from '/@/lib/axios.js';
+const notice=ref('');
+async function publishNotice() {
+  await save({notice:notice.value});
+  notice.value='';
+}
 const channels={wechat:'微信支付',alipay:'支付宝',legacy:'未指定'};
 const types={message:'新消息',voice:'语音',video:'视频'};
 const states={ringing:'响铃中',connecting:'接通中',connected:'通话中',ended:'已结束',interrupted:'已中断',failed:'失败',declined:'已拒绝',cancelled:'已取消',missed:'未接听',seen:'在线确认',pending:'待投递',published:'已发布',unbound:'未绑定'};

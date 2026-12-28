@@ -13,7 +13,7 @@ import javax.annotation.PostConstruct
 @RestController
 @Profile("local")
 @RequestMapping("/local/calls")
-class LocalCalls(private val db: JdbcTemplate, private val events: LocalEvents, private val push: LocalPush) {
+class LocalCalls(private val hub:LocalHub, private val db: JdbcTemplate, private val events: LocalEvents, private val push: LocalPush) {
     private class Call(val caller:Int,val callee:Int,val mode:String,val offer:String) {
         val id=UUID.randomUUID().toString()
         var answer=""
@@ -72,6 +72,8 @@ class LocalCalls(private val db: JdbcTemplate, private val events: LocalEvents, 
         if (op in listOf("invite","answer") && (!sdp.startsWith("v=0") || sdp.length>100000)) reject("无效通话描述")
         if(op=="invite") {
             if(user==peer || mode !in listOf("voice","video") || db.queryForList("SELECT user_id FROM oc_user WHERE user_id=?",peer).isEmpty()) reject("通话对象无效")
+            hub.requireEnabled(mode)
+            hub.allowed(user,peer)
             if(user in active || peer in active) reject("当前线路忙")
             val c=Call(user,peer,mode,sdp)
             db.update("INSERT INTO local_call(call_id,caller,callee,mode,state) VALUES (?,?,?,?,'ringing')",c.id,user,peer,mode)

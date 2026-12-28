@@ -22,6 +22,7 @@ data class MessageCommitted(val sender: Int, val recipient: Int, val messageId: 
 class LocalEvents {
     private class Client(val token: String, val stream: SseEmitter)
     private val clients = ConcurrentHashMap<Int,Client>()
+    fun online() = clients.keys.toList()
 
     @GetMapping("/local/events", produces=["text/event-stream"])
     fun subscribe(request: HttpServletRequest): SseEmitter {

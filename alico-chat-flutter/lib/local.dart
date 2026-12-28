@@ -14,6 +14,7 @@ import 'http/http_client.dart';
 import 'local_theme.dart';
 part 'local_shop.dart';
 part 'local_live.dart';
+part 'local_hub.dart';
 part 'local_call.dart';
 
 Future<void> main() async {
@@ -70,6 +71,8 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     }
   }
 
+  String region = '';
+  int? minAge,maxAge;
   String search = "";
   int page = 0, filter = 0, id = 0, account = 1;
   String name = '', error = '';
@@ -283,7 +286,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   Future<void> membership() async {
     final expiry = DateTime.fromMillisecondsSinceEpoch(
         (data!['profile']['expiry'] as int) * 1000);
-    final open = await showModalBottomSheet<bool>(
+    final open = await showModalBottomSheet<int>(
         context: context,
         isScrollControlled: true,
         builder: (c) => SafeArea(
@@ -296,7 +299,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                       Text(
                           vip
                               ? '有效期至 ${expiry.toString().substring(0, 16)}'
-                              : '本地模拟 · 30 天 · 不会扣费',
+                              : '本地模拟 · 期限不同，权益相同 · 不会扣费',
                           style: sub),
                       const ListTile(
                           leading: Icon(Icons.workspace_premium, color: gold),
@@ -308,13 +311,16 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                       const ListTile(
                           leading: Icon(Icons.card_giftcard, color: gold),
                           title: Text('解锁会员专属礼物')),
-                      FilledButton(
-                          onPressed: () => Navigator.pop(c, !vip),
-                          child: Text(vip ? '知道了' : '模拟开通 30 天'))
+                      if(vip) FilledButton(onPressed:()=>Navigator.pop(c),child:const Text('知道了'))
+                      else if(![30,90,365].any((d)=>hub['features'].contains('vip$d'))) const Text('暂无可选套餐')
+                      else for(final d in [30,90,365])
+                        if(hub['features'].contains('vip$d'))
+                          FilledButton(onPressed:()=>Navigator.pop(c,d),
+                            child:Text("模拟开通${const {30:'月卡',90:'季卡',365:'年卡'}[d]} · $d 天"))
                     ])))));
-    if (open == true) {
+    if (open != null) {
       await run(() async {
-        await action('模拟开通');
+        await action('模拟开通',value:'$open');
         await load();
       });
     }
@@ -356,10 +362,10 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     String nick = name, bio = data!['profile']['bio'] ?? '';
     final profile = data!['profile'];
     final extra = <String,String>{
-      for (final key in ['birthday','height','profession','weight'])
+      for (final key in ['birthday','height','profession','weight','city'])
         key: profile[key] ?? ''
     };
-    const labels = {'height':'身高（厘米）','profession':'职业','weight':'体重（公斤）'};
+    const labels = {'city':'所在城市','height':'身高（厘米）','profession':'职业','weight':'体重（公斤）'};
     final chosen = interests(data!['profile']);
     final save = await showDialog<bool>(
         context: context,
@@ -394,11 +400,11 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                       for(final key in labels.keys)
                         TextFormField(initialValue:extra[key],
                           decoration:InputDecoration(labelText:labels[key]),
-                          maxLength:key=='profession'?30:3,
-                          keyboardType:key=='profession'?TextInputType.text:TextInputType.number,
+                          maxLength:(key=='profession'||key=='city')?30:3,
+                          keyboardType:(key=='profession'||key=='city')?TextInputType.text:TextInputType.number,
                           onChanged:(v)=>update(()=>extra[key]=v.trim()),
                           autovalidateMode:AutovalidateMode.onUserInteraction,
-                          validator:(v)=>key=='profession'||v==null||v.isEmpty||RegExp(r'^[1-9][0-9]{0,2}$').hasMatch(v)?null:'请输入正整数'),
+                          validator:(v)=>(key=='profession'||key=='city')||v==null||v.isEmpty||RegExp(r'^[1-9][0-9]{0,2}$').hasMatch(v)?null:'请输入正整数'),
                       Wrap(spacing: gap, children: [
                         for (final t in ['摄影', '音乐', '旅行', '电影', '运动', '阅读'])
                           FilterChip(
@@ -509,13 +515,14 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
 
   Future<void> profile(RowData u) async {
     final uid = u['uid'];
-    final go = await showModalBottomSheet<bool>(
-        context: context,
+    if(!await run(()async{await api.post('/local/hub/act',data:{'kind':'visit','peer':uid});})||!mounted)return;
+    final go = await showModalBottomSheet<Object>(
+        context: context,isScrollControlled:true,
         builder: (c) => SafeArea(
             child: Padding(
                 padding: const EdgeInsets.all(pad),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  portrait(uid),
+                child: ListView(shrinkWrap:true,children: [
+                  Center(child:portrait(uid)),
                   personName(uid, u['name']),
                   if(details(u).isNotEmpty) Text(details(u),style:sub),
                   Text('ID $uid · ${intro(u)}', style: sub),
@@ -527,11 +534,16 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                   TextButton(
                       onPressed: () => Navigator.pop(c, false),
                       child: Text(u['following'] > 0 ? '取消关注' : '关注')),
+                  Wrap(spacing:gap,alignment:WrapAlignment.center,children:[
+                    for(final pair in [(has(uid,'heart')?'unheart':'heart',has(uid,'heart')?'取消心动':'心动'),('相亲预约','相亲预约'),('举报','举报'),('block','拉黑')])
+                      ActionChip(label:Text(pair.$2),onPressed:()=>Navigator.pop(c,pair.$1))
+                  ]),
                   const SizedBox(height: pad),
                   FilledButton(
                       onPressed: () => Navigator.pop(c, true),
                       child: const Text('打招呼'))
                 ]))));
+    if(go is String){await hubAction(go,peer:uid);return;}
     if (go == false) {
       await run(() async {
         await api
@@ -543,6 +555,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   }
 
   String details(Map u) => [
+    if((u['city']??'')!='') u['city'],
     if(u['age']!=null) "${u['age']}岁",
     if((u['height']??'')!='') "${u['height']}cm",
     if((u['profession']??'')!='') u['profession'],
@@ -567,12 +580,20 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
         .where((u) => inbox
             ? u['lastId'] != null
             : switch (filter) {
-                2 => u['following'] > 0,
+                2 => has(u['uid'],'heart'),
+                5 => online(u['uid']),
+                6 => (data!['profile']['city']??'')!='' && u['city']==data!['profile']['city'],
                 3 => u['sex'] == 1,
                 4 => u['sex'] == 2,
                 _ => true
               })
         .toList();
+    if(!inbox){
+      list.removeWhere((u)=>has(u['uid'],'block')||
+        (region.isNotEmpty&&region!=u['city'])||
+        (minAge!=null&&(u['age']==null||u['age']<minAge))||
+        (maxAge!=null&&(u['age']==null||u['age']>maxAge)));
+    }
     if (!inbox && search.isNotEmpty) {
       list.removeWhere((u)=>![u['name'],u['uid'],u['profession']].any((v)=>(v??'').toString().toLowerCase().contains(search)));
     }
@@ -589,7 +610,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
             Expanded(
                 child: InkWell(
                     onTap: () {
-                      final pool = users
+                      final pool = list
                           .where((u) => i == 0
                               ? common(u).isNotEmpty
                               : u['lastId'] == null)
@@ -655,14 +676,24 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
           PopupMenuButton<int>(
               tooltip: '筛选',
               initialValue: filter,
-              onSelected: (i) => setState(() => filter = i),
+              onSelected: (i) {
+                if(i==7){advancedFilters();return;}
+                if(i==6&&(data!['profile']['city']??'')==''){toast('请先编辑所在城市');return;}
+                setState(() {filter=i;if(i==0){region='';minAge=null;maxAge=null;search='';}});
+              },
               itemBuilder: (_) => const [
                     PopupMenuItem(value: 0, child: Text('全部')),
                     PopupMenuItem(value: 3, child: Text('男生')),
-                    PopupMenuItem(value: 4, child: Text('女生'))
+                    PopupMenuItem(value: 4, child: Text('女生')),
+                    PopupMenuItem(value: 5, child: Text('在线用户')),
+                    PopupMenuItem(value: 6, child: Text('同城交友')),
+                    PopupMenuItem(value: 7, child: Text('年龄和城市'))
                   ],
               icon: Icon(Icons.tune, color: filter > 2 ? accent : muted))
         ]),
+      if(!inbox&&(filter>2||region.isNotEmpty||minAge!=null||maxAge!=null))
+        InputChip(label:Text([if(filter>2) const {3:'男生',4:'女生',5:'在线',6:'同城'}[filter],if(region.isNotEmpty)region,if(minAge!=null||maxAge!=null)"${minAge??0}–${maxAge??'不限'}岁"].join(' · '),overflow:TextOverflow.ellipsis),
+          onDeleted:()=>setState((){region='';minAge=null;maxAge=null;filter=0;})),
       if (!inbox && search.isNotEmpty)
         InputChip(label:Text(list.isEmpty?'未找到匹配的用户':search,overflow:TextOverflow.ellipsis),
           onDeleted:()=>setState(()=>search='')),
@@ -676,7 +707,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
             minTileHeight: rowHeight,
             onTap: () => inbox ? chat(u) : profile(u),
             leading: portrait(u['uid']),
-            title: personName(u['uid'], u['name']),
+            title: Row(children:[Flexible(child:personName(u['uid'],u['name'])),if(online(u['uid']))const Text(' · 在线',style:sub)]),
             subtitle: !inbox && details(u).isNotEmpty ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,children:[
               Text(details(u),maxLines:1,overflow:TextOverflow.ellipsis,style:tileText),
@@ -758,9 +789,25 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     });
   }
 
-  Widget feed() => Column(children: [
-        if (posts.isEmpty) const Text('还没有动态，分享第一条吧'),
-        for (final p in posts)
+  String feedTab='广场';
+  Widget feed(){
+    final visible=posts.where((p){
+      if(has(p['userId'],'block'))return false;
+      if(feedTab=='同城')return (data!['profile']['city']??'')!=''&&person(p['userId'])['city']==data!['profile']['city'];
+      if(feedTab=='收藏')return hub['favorites'].contains(p['activityId']);
+      return true;
+    }).toList();
+    int score(Map p)=>(p['likeCount']??0)+(p['commentCount']??0);
+    if(feedTab=='热门')visible.sort((a,b)=>score(b).compareTo(score(a)));
+    return Column(children: [
+        Wrap(spacing:smallGap,children:[
+          for(final tab in ['广场','同城','热门','收藏'])
+            ChoiceChip(label:Text(tab,style:paymentText),selectedColor:warmCard.first,showCheckmark:false,
+              selected:feedTab==tab,onSelected:(_)=>setState(()=>feedTab=tab))
+        ]),
+        const SizedBox(height:gap),
+        if (visible.isEmpty) const Text('还没有动态，分享第一条吧'),
+        for (final p in visible)
           box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               portrait(p['userId']),
@@ -787,7 +834,26 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                   padding: const EdgeInsets.only(top: gap),
                   child: Text("${item['username']}：${item['comment']}",
                       style: sub)),
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            Wrap(alignment:WrapAlignment.end,children:[
+              IconButton(tooltip:'收藏动态',icon:Icon(hub['favorites'].contains(p['activityId'])?Icons.bookmark:Icons.bookmark_outline,color:gold),
+                onPressed:()=>run(()async{
+                  await api.post('/local/hub/act',data:{'kind':hub['favorites'].contains(p['activityId'])?'unfavorite':'favorite','peer':p['activityId']});
+                  await load();
+                })),
+              IconButton(tooltip:'分享给好友',icon:const Icon(Icons.share_outlined),
+                onPressed:()async{
+                  final target=await showModalBottomSheet<int>(context:context,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,children:[
+                    const ListTile(title:Text('转发动态摘要',style:heading)),
+                    for(final u in users)if(!has(u['uid'],'block'))
+                      ListTile(leading:portrait(u['uid']),title:Text(u['name']),onTap:()=>Navigator.pop(c,u['uid']))
+                  ])));
+                  if(target==null||!mounted)return;
+                  await run(()async{
+                    await action('聊天',peer:target,value:"[动态 #${p['activityId']}] ${p['nickname']} · ${p['content']}");
+                    await load();
+                    if(mounted)toast('已转发动态摘要');
+                  });
+                }),
               TextButton.icon(
                   onPressed: () => run(() async {
                         await api.post('/v1/activityLike', data: {
@@ -809,7 +875,9 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
             ])
           ]))
       ]);
+  }
   Future<void> recharge() async {
+    if(!hub['features'].contains('recharge')){toast('模拟充值暂未开放');return;}
     int choice = 0;
     const channels = {'wechat':'微信支付','alipay':'支付宝'};
     String channel = 'wechat';
@@ -958,6 +1026,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                         !await run(() => live.notifications(false))) {
                       return;
                     }
+                    search='';region='';minAge=null;maxAge=null;filter=0;
                     account = n;
                     page = 0;
                     await start();
@@ -1062,6 +1131,9 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                   const Icon(Icons.chevron_right)
                 ]),
                 colors: [tones[0], tones[1]])),
+        ListTile(leading:const Icon(Icons.people_alt_outlined,color:accent),title:const Text('交友与服务'),
+          subtitle:const Text('好友 · 访客 · 邀请 · 认证 · 客服',style:sub),
+          trailing:const Icon(Icons.chevron_right),onTap:hubMenu),
         SwitchListTile(
             title: const Text('离线通知'),
             subtitle: const Text('由本机 ntfy 接收，切换账号后需重新开启', style: sub),
@@ -1189,6 +1261,10 @@ class _ConversationState extends State<_Conversation> {
           messages = res.data;
           failed = false;
         });
+        final unread=messages!.where((m)=>m['sender']==peer&&m['seen']==0);
+        if(unread.isNotEmpty && ModalRoute.of(context)?.isCurrent==true && WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){
+          await api.post('/local/hub/message',data:{'message':unread.first['id'],'op':'read'});
+        }
       }
     } on DioException {
       if (mounted) setState(() => failed = true);
@@ -1204,6 +1280,7 @@ class _ConversationState extends State<_Conversation> {
   Future<void> send() async {
     final value = input.text.trim();
     if (sending || value.isEmpty) return;
+    if(value.length>500){owner.toast('消息太长');return;}
     setState(() => sending = true);
     final ok = await owner.run(() async {
       await owner.action('聊天', peer: peer, value: value);
@@ -1235,11 +1312,11 @@ class _ConversationState extends State<_Conversation> {
           AppBar(title: owner.personName(peer, widget.user['name']), actions: [
         IconButton(
             tooltip: '语音通话',
-            onPressed: () => owner.live.start(peer, 'voice'),
+            onPressed: owner.hub['features'].contains('voice')?() => owner.live.start(peer, 'voice'):null,
             icon: const Icon(Icons.call)),
         IconButton(
             tooltip: '视频通话',
-            onPressed: () => owner.live.start(peer, 'video'),
+            onPressed: owner.hub['features'].contains('video')?() => owner.live.start(peer, 'video'):null,
             icon: const Icon(Icons.videocam))
       ]),
       body: SafeArea(
@@ -1261,7 +1338,19 @@ class _ConversationState extends State<_Conversation> {
                         itemBuilder: (c, i) {
                           final m = messages![i];
                           final mine = m['sender'] == owner.id;
-                          return Column(children: [
+                          return GestureDetector(
+                            onLongPress:()async{
+                              final op=await showModalBottomSheet<String>(context:c,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+                                if(mine&&m['cost']==0&&m['recalled']==0)ListTile(title:const Text('撤回消息'),onTap:()=>Navigator.pop(sheet,'recall')),
+                                ListTile(title:const Text('仅从我的聊天中删除'),onTap:()=>Navigator.pop(sheet,'hide'))
+                              ])));
+                              if(op==null||!mounted)return;
+                              await owner.run(()async{
+                                await api.post('/local/hub/message',data:{'message':m['id'],'op':op});
+                                await refresh();
+                              });
+                            },
+                            child:Column(children: [
                             if (i == messages!.length - 1 ||
                                 messages![i + 1]['stamp'] != m['stamp'])
                               Padding(
@@ -1318,8 +1407,9 @@ class _ConversationState extends State<_Conversation> {
                                                           color: mine
                                                               ? bg
                                                               : Colors.white))))
-                                ])
-                          ]);
+                                ]),
+                            if(mine&&m['recalled']==0)Align(alignment:Alignment.centerRight,child:Text(m['seen']==1?'已读':'未读',style:micro))
+                          ]));
                         })),
         Row(children: [
           IconButton(
@@ -1330,6 +1420,16 @@ class _ConversationState extends State<_Conversation> {
               onPressed: sending ? null : image,
               icon: const Icon(Icons.photo_outlined),
               tooltip: '发送图片'),
+          IconButton(tooltip:'表情',icon:const Icon(Icons.emoji_emotions_outlined),
+            onPressed:sending?null:()async{
+              final emoji=await showModalBottomSheet<String>(context:context,builder:(c)=>SafeArea(child:Padding(padding:const EdgeInsets.all(pad),child:Wrap(children:[
+                for(final e in ['😊','😂','🥰','😍','🙂','🥺','🤗','🤔','🙌','👍','👏','💗','🌹','✨','🎉','☕'])
+                  TextButton(onPressed:()=>Navigator.pop(c,e),child:Text(e,style:heading))
+              ]))));
+              if(!mounted||emoji==null)return;
+              if(input.text.length+emoji.length>500){owner.toast('消息太长');return;}
+              input.text+=emoji;
+            }),
           Expanded(
               child: TextField(
                   controller: input,
