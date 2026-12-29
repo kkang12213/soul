@@ -14,7 +14,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import javax.servlet.http.HttpServletRequest
 
-data class MessageCommitted(val sender: Int, val recipient: Int, val messageId: Long)
+data class MessageCommitted(val sender: Int, val recipient: Int, val messageId: Long, val muted: Boolean)
 
 @Profile("local")
 @EnableScheduling
@@ -63,6 +63,7 @@ class LocalEvents {
 
     @TransactionalEventListener
     fun message(event: MessageCommitted) {
-        send(event.recipient,mapOf("type" to "message","peer" to event.sender,"id" to event.messageId))
+        val type = if (event.muted) "refresh" else "message"
+        send(event.recipient,mapOf("type" to type,"peer" to event.sender,"id" to event.messageId))
     }
 }

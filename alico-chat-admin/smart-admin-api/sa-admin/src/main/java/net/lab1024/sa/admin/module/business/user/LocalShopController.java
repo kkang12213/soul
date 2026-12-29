@@ -42,6 +42,8 @@ public class LocalShopController {
         result.put("media", db.queryForList("SELECT media_id AS media,owner_id AS uid,target,created_at AS posted FROM local_media WHERE target IN ('avatar','post') AND photo IS NOT NULL ORDER BY created_at DESC LIMIT 60"));
         result.put("orders", db.queryForList("SELECT sender,recipient,body,gift_cost AS price,created_at AS sent FROM local_message WHERE gift_cost>0 ORDER BY id DESC LIMIT 100"));
         result.put("sms",db.queryForList("SELECT id,masked,state,created FROM local_sms_log ORDER BY id DESC LIMIT 100"));
+        result.put("rules",db.queryForList("SELECT `key` AS rule,title,value AS amount FROM oc_custom_config WHERE `key` IN "+RULES+" ORDER BY id"));
+        result.put("ads",db.queryForList("SELECT f.feature AS slot,f.title AS label,f.enabled,c.title AS caption,c.remark AS destination,c.value_format AS seconds,c.value AS media FROM local_feature f JOIN oc_custom_config c ON c.`key`=CAST(CONCAT('local.ad.',f.feature) AS BINARY) WHERE f.feature IN ('splash','banner') ORDER BY f.feature DESC"));
         result.put("features",db.queryForList("SELECT feature,title,enabled FROM local_feature ORDER BY feature"));
         result.put("posts",db.queryForList("SELECT activity_id AS id,user_id AS uid,content,CAST(is_hidden AS UNSIGNED) AS hidden FROM oc_activity ORDER BY activity_id DESC LIMIT 200"));
         result.put("cases", db.queryForList("SELECT id,owner,peer,kind,note,state,reply,created FROM local_case ORDER BY state='pending' DESC,id DESC LIMIT 500"));
@@ -58,7 +60,7 @@ public class LocalShopController {
     @GetMapping("/photo/{id}")
     public ResponseDTO<String> photo(@PathVariable String id) {
         if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
-        List<byte[]> rows = db.queryForList("SELECT photo FROM local_media WHERE media_id=? AND target IN ('avatar','post') AND photo IS NOT NULL",byte[].class,id);
+        List<byte[]> rows = db.queryForList("SELECT photo FROM local_media WHERE media_id=? AND target IN ('avatar','post','splash','banner') AND photo IS NOT NULL",byte[].class,id);
         if (rows.isEmpty()) return ResponseDTO.userErrorParam("图片不可用");
         return ResponseDTO.ok("data:image/jpeg;base64," + Base64.getEncoder().encodeToString(rows.get(0)));
     }
@@ -66,7 +68,33 @@ public class LocalShopController {
     @PostMapping("/avatar")
     public ResponseDTO<String> avatar(@RequestParam int uid, @RequestParam MultipartFile file) {
         if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
-        if (file.isEmpty() || file.getSize() > 5242880) return ResponseDTO.userErrorParam("头像不能超过 5 MB");
+        return storeImage(uid,file,null);
+    }
+
+    @PostMapping("/ad")
+    public ResponseDTO<String> ad(@RequestParam String slot,@RequestParam String caption,
+            @RequestParam String destination,@RequestParam int seconds,
+            @RequestParam(required=false) MultipartFile file) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        if (!Arrays.asList("splash","banner").contains(slot) || caption.length()>40 ||
+            !Arrays.asList("none","feed","inbox","mine").contains(destination) || seconds<1 || seconds>10)
+            return ResponseDTO.userErrorParam("请检查广告位、标题、跳转页面和时长");
+        if (file==null) {
+            if (db.update("UPDATE oc_custom_config SET title=?,remark=?,value_format=? WHERE `key`=? AND value<>''",
+                    caption.trim(),destination,seconds,"local.ad."+slot)!=1)
+                return ResponseDTO.userErrorParam("请先上传广告图");
+            return ResponseDTO.ok("已保存");
+        }
+        return storeImage(0,file,(key,bytes)->{
+            if (db.update("UPDATE oc_custom_config SET title=?,remark=?,value_format=?,value=? WHERE `key`=?",
+                    caption.trim(),destination,seconds,key,"local.ad."+slot)!=1)
+                throw new IllegalStateException("请先初始化广告位");
+            db.update("INSERT INTO local_media(media_id,owner_id,target,ref_id,photo) VALUES (?,0,?,1,?) ON DUPLICATE KEY UPDATE media_id=VALUES(media_id),photo=VALUES(photo),created_at=NOW()",key,slot,bytes);
+        });
+    }
+
+    private ResponseDTO<String> storeImage(int uid, MultipartFile file, java.util.function.BiConsumer<String,byte[]> ad) {
+        if (file.isEmpty() || file.getSize() > 5242880) return ResponseDTO.userErrorParam("图片不能超过 5 MB");
         try (java.io.InputStream source = file.getInputStream();
              ImageInputStream input = ImageIO.createImageInputStream(source)) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
@@ -80,17 +108,25 @@ public class LocalShopController {
                 int width=reader.getWidth(0), height=reader.getHeight(0);
                 if (width>8192 || height>8192 || (long)width*height>20000000)
                     return ResponseDTO.userErrorParam("图片尺寸过大");
-                BufferedImage rgb = new BufferedImage(512,512,BufferedImage.TYPE_INT_RGB);
+                double scale=Math.min(1.0,1920.0/Math.max(width,height));
+                BufferedImage rgb = new BufferedImage(ad==null?512:Math.max(1,(int)(width*scale)),
+                        ad==null?512:Math.max(1,(int)(height*scale)),BufferedImage.TYPE_INT_RGB);
                 java.awt.Graphics g = rgb.getGraphics();
                 int size = Math.min(width,height);
                 try {
-                    g.drawImage(reader.read(0).getSubimage((width-size)/2,(height-size)/2,size,size),0,0,512,512,java.awt.Color.WHITE,null);
+                    BufferedImage image=reader.read(0);
+                    if (ad==null) image=image.getSubimage((width-size)/2,(height-size)/2,size,size);
+                    g.drawImage(image,0,0,rgb.getWidth(),rgb.getHeight(),java.awt.Color.WHITE,null);
                 } finally { g.dispose(); }
                 ImageIO.write(rgb,"jpeg",output);
             } finally { reader.dispose(); }
             String key = UUID.randomUUID().toString();
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
             return tx.execute(status -> {
+                if (ad!=null) {
+                    ad.accept(key,output.toByteArray());
+                    return ResponseDTO.ok(key);
+                }
                 if (db.update("UPDATE oc_user SET avatar=? WHERE user_id=?",key,uid)!=1)
                     return ResponseDTO.userErrorParam("用户不存在");
                 db.update("INSERT INTO local_media(media_id,owner_id,target,photo) VALUES (?,?,'avatar',?)",key,uid,output.toByteArray());
@@ -101,7 +137,10 @@ public class LocalShopController {
         }
     }
 
+    private static final String RULES = "('local.initial','local.daily','local.member','local.pack800','local.pack1710','local.pack5220','local.pack11880','local.pack26820','local.pack53820','local.pack115200','local.pack268920','local.pack449820')";
+
     public static class Change {
+        public String rule, amount, previous;
         public Integer slot, price, enabled, premium, uid;
         public Long expiry, caseId, noticeId;
         public String decision, reply, notice, feature;
@@ -113,8 +152,18 @@ public class LocalShopController {
     public ResponseDTO<String> change(@RequestBody Change form) {
         if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
         int count;
-        if(form.feature!=null || form.postId!=null) {
+        if(form.rule!=null) {
+            if(form.amount==null || !form.amount.matches("0|[1-9][0-9]{0,4}|100000") ||
+               (form.amount.equals("0") && Arrays.asList("local.daily","local.member").contains(form.rule)))
+                return ResponseDTO.userErrorParam("请输入范围内的整数，签到至少为 1");
+            count=db.update("UPDATE oc_custom_config SET value=?,updated_at=UNIX_TIMESTAMP() WHERE `key`=? AND `key` IN "+RULES+" AND value=?",
+                    form.amount,form.rule,form.previous);
+            if(count==0) return ResponseDTO.userErrorParam("配置已变化，请刷新后再保存");
+        } else if(form.feature!=null || form.postId!=null) {
             if(!Arrays.asList(0,1).contains(form.enabled)) return ResponseDTO.userErrorParam("状态无效");
+            if(form.enabled==1 && Arrays.asList("splash","banner").contains(form.feature) &&
+                    db.queryForList("SELECT media_id FROM local_media WHERE target=? AND ref_id=1 AND photo IS NOT NULL",form.feature).isEmpty())
+                return ResponseDTO.userErrorParam("请先在广告管理上传素材");
             if(form.feature!=null) count=db.update("UPDATE local_feature SET enabled=? WHERE feature=?",form.enabled,form.feature);
             else count=db.update("UPDATE oc_activity SET is_hidden=? WHERE activity_id=?",1-form.enabled,form.postId);
         } else if (form.caseId != null) {

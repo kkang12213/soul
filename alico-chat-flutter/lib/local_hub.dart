@@ -2,6 +2,7 @@ part of 'local.dart';
 
 extension _Hub on _SocialState {
   Map get hub => data!['hub'];
+  bool enabled(String key) => hub['features'].contains(key);
   List get relations => hub['relations'];
   bool has(int uid, String kind) =>
       relations.any((r) => r['uid'] == uid && r['kind'] == kind);
@@ -66,7 +67,7 @@ extension _Hub on _SocialState {
     await run(() async {
       await api.post('/local/hub/act',
           data: {'kind': kind, 'peer': peer, 'text': text});
-      await load();
+      if (admissionStatus == null) await load();
       if (mounted) {
         toast(const {
               'block': '已拉黑',
@@ -80,9 +81,74 @@ extension _Hub on _SocialState {
     });
   }
 
+  Widget conversationMenu(int peer, bool pinned, bool silenced) {
+    final options = {
+      if (pinned) 'unpin': '取消置顶' else if (enabled('pin')) 'pin': '置顶会话',
+      if (silenced) 'unmute': '恢复提醒' else if (enabled('mute')) 'mute': '消息免打扰',
+    };
+    if (options.isEmpty) return const SizedBox.shrink();
+    return PopupMenuButton<String>(
+      tooltip: '会话设置',
+      itemBuilder: (_) => [
+        for (final option in options.entries)
+          PopupMenuItem(value: option.key, child: Text(option.value))
+      ],
+      onSelected: (kind) => run(() async {
+        await api.post('/local/hub/act', data: {'kind':kind,'peer':peer});
+        await load();
+        if (mounted && kind == 'mute') toast('已静音新消息，语音和视频来电仍会提醒');
+      }),
+    );
+  }
+
+  Future<void> privacy() async {
+    if (!await run(load) || !mounted) return;
+    final requests = (hub['cases'] as List).where((r) => r['kind'] == '注销申请');
+    final latest = requests.isEmpty ? null : requests.first;
+    final submit = await showModalBottomSheet<bool>(
+      context: context, isScrollControlled: true,
+      builder: (c) => SafeArea(child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(pad), children: [
+        const Text('隐私与账号', style: heading),
+        const ListTile(title: Text('本地体验说明'),
+          subtitle: Text('公开资料和动态可被其他用户查看。聊天记录保存在本地服务，未发送的草稿仅在当前登录会话内保留。请勿上传真实证件。')),
+        ListTile(title: const Text('资料访问记录'),
+          subtitle: Text(enabled('visit') ? '浏览他人资料会产生访客记录。' : '当前不新增访客记录，原有记录仍保留。')),
+        const ListTile(title: Text('消息与安全'),
+          subtitle: Text('在消息页的会话设置中可关闭该会话的新消息提醒。举报和拉黑在对方资料页，黑名单在交友与服务中。')),
+        const ListTile(title: Text('申请注销账号'),
+          subtitle: Text('仅提交本地工单，受理不会删除账号、清除数据或变更金币。处理进度可在办理记录查看。')),
+        if (latest != null)
+          Text("最近申请 · ${ticketStatus(latest)}  ${latest['reply']}", style: sub),
+        if (!enabled('signoff'))
+          const Text('暂未开放新申请，可在交友与服务中联系客服。', style: sub)
+        else if (latest == null || latest['state'] != 'pending')
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('提交注销申请')),
+      ])));
+    if (submit != true || !mounted) return;
+    await requestSignoff();
+  }
+
+  Future<void> requestSignoff() async {
+    final answer = await prompt('确认提交注销申请？', '将提交给本地管理员审核。不会自动删除账号。', fixed: true);
+    if (answer == null || !mounted) return;
+    await run(() async {
+      await api.post('/local/hub/act', data: {'kind':'注销申请','text':'确认申请注销'});
+      if (admissionStatus == null) await load();
+      if (mounted) toast('申请已提交，受理不会自动删除账号');
+    });
+  }
+
+  String ticketStatus(Map row) => switch (row['state']) {
+    'pending' => '待处理',
+    'approved' => row['kind'] == '注销申请' ? '已受理' : '已通过',
+    'rejected' => '已拒绝',
+    _ => '状态未知',
+  };
+
   Future<void> hubMenu() async {
     if (!await run(load) || !mounted) return;
     final invite = hub['invite'];
+    final applications = ['模拟认证', '主播申请', '公会入驻', '红娘牵线'].where(enabled).toList();
     final result = await showModalBottomSheet<String>(
         context: context,
         isScrollControlled: true,
@@ -126,8 +192,9 @@ extension _Hub on _SocialState {
                     ListTile(
                         title: const Text('绑定邀请人'),
                         onTap: () => Navigator.pop(c, 'invite')),
-                  const Text('本地申请 · 不采集证件，不涉及真实交易', style: sub),
-                  for (final key in ['模拟认证', '主播申请', '公会入驻', '红娘牵线', '客服'])
+                  if (applications.isNotEmpty)
+                    const Text('本地申请 · 不采集证件，不涉及真实交易', style: sub),
+                  for (final key in [...applications, '客服'])
                     ListTile(
                         title: Text(key),
                         trailing: const Icon(Icons.chevron_right),
@@ -165,11 +232,7 @@ extension _Hub on _SocialState {
               for (final row in items)
                 if (tickets)
                   ListTile(
-                      title: Text("${row['kind']} · ${const {
-                        'pending': '待处理',
-                        'approved': '已通过',
-                        'rejected': '已拒绝'
-                      }[row['state']]}"),
+                      title: Text("${row['kind']} · ${ticketStatus(row)}"),
                       subtitle: Text("${row['stamp']}  ${row['reply']}"))
                 else
                   ListTile(

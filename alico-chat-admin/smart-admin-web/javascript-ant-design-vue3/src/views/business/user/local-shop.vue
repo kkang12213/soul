@@ -9,6 +9,9 @@
     <a-button @click="show('recharges')">模拟充值</a-button>
     <a-button @click="show('profiles')">资料查询</a-button>
     <a-button @click="show('cases')">运营中心</a-button>
+    <a-button @click="show('rules')">金币配置</a-button>
+    <a-button @click="show('ads')">广告管理</a-button>
+    <a-button @click="show('features')">功能配置</a-button>
   </a-space>
   <a-drawer v-model:open="open" title="本地社交管理" width="75%">
     <template #extra><a-button @click="load">刷新</a-button></template>
@@ -122,8 +125,9 @@
             <a-tag>用户 {{ data.overview.users }}</a-tag><a-tag color="orange">待办 {{ data.overview.pending }}</a-tag>
             <a-tag>邀请绑定 {{ data.overview.invited }}</a-tag><a-tag>通话中 {{ data.overview.calls }}</a-tag>
           </a-space>
-          <a-alert message="本地模拟审核，不代表核验真实身份、发放奖励或完成资金结算。举报通过仅表示受理。" />
-          <a-table row-key="id" :data-source="data.cases">
+          <a-alert message="本地模拟审核，不代表核验真实身份、发放奖励或完成资金结算。举报和注销申请通过仅表示受理，不会删除账号。" />
+          <a-checkbox v-model:checked="signoffOnly">只看注销申请</a-checkbox>
+          <a-table :key="String(signoffOnly)" row-key="id" :data-source="signoffOnly ? data.cases?.filter(row=>row.kind==='注销申请') : data.cases">
             <a-table-column title="申请人" data-index="owner"/>
             <a-table-column title="类型" data-index="kind"/>
             <a-table-column title="对象 ID" data-index="peer"/>
@@ -131,10 +135,10 @@
             <a-table-column title="处理结果"><template #default="{record}">
               <template v-if="record.state==='pending'">
                 <a-input v-model:value="record.reply" placeholder="填写回复" :maxlength="200"/>
-                <a-button type="link" :disabled="!record.reply.trim()" @click="save({caseId:record.id,decision:'approved',reply:record.reply})">通过</a-button>
+                <a-button type="link" :disabled="!record.reply.trim()" @click="save({caseId:record.id,decision:'approved',reply:record.reply})">{{ record.kind==='注销申请'?'受理':'通过' }}</a-button>
                 <a-button type="link" danger :disabled="!record.reply.trim()" @click="save({caseId:record.id,decision:'rejected',reply:record.reply})">拒绝</a-button>
               </template>
-              <span v-else>{{ record.state==='approved'?'已通过':'已拒绝' }} · {{ record.reply }}</span>
+              <span v-else>{{ record.state==='approved'?(record.kind==='注销申请'?'已受理':'已通过'):'已拒绝' }} · {{ record.reply }}</span>
             </template></a-table-column>
           </a-table>
         </a-tab-pane>
@@ -155,10 +159,45 @@
             </template></a-table-column>
           </a-table>
         </a-tab-pane>
+        <a-tab-pane key="rules" tab="金币配置">
+          <a-alert message="仅本地模拟。初始金币仅限新钱包，签到至少 1 金币。模拟元价填 0 下架，最高 100000。渠道在功能配置中管理。"/>
+          <a-table row-key="rule" :data-source="data.rules" :pagination="false">
+            <a-table-column title="项目" data-index="title"/>
+            <a-table-column title="数值"><template #default="{record}">
+              <a-input-number v-model:value="record.draft" :precision="0" :min="['local.daily','local.member'].includes(record.rule)?1:0" :max="100000"/>
+            </template></a-table-column>
+            <a-table-column title="操作"><template #default="{record}">
+              <a-button :disabled="record.draft==null || record.draft===Number(record.amount)" @click="saveRule(record)">保存</a-button>
+            </template></a-table-column>
+          </a-table>
+        </a-tab-pane>
+        <a-tab-pane key="ads" tab="广告管理">
+          <a-alert message="开屏建议竖图，横幅建议宽图。上传 JPEG 或 PNG，最大 5 MB。每个广告位单独保存，开启后替换素材会直接生效。"/>
+          <a-card v-for="ad in data.ads" :key="ad.slot" :title="ad.label">
+            <template #extra>
+              <a-switch :checked="ad.enabled===1" :disabled="!ad.media || ad.saving" checked-children="投放中" un-checked-children="已关闭" @change="v=>toggleAd(ad,v)"/>
+            </template>
+            <a-space wrap>
+              <a-upload accept="image/jpeg,image/png" :show-upload-list="false" :before-upload="file=>chooseAd(ad,file)">
+                <a-button>{{ad.file?.name || '选择图片'}}</a-button>
+              </a-upload>
+              <a-button v-if="ad.media" @click="preview(ad.media)">预览已保存图片</a-button>
+              <a-input v-model:value="ad.caption" :maxlength="40" placeholder="广告标题（选填）"/>
+              <a-select v-model:value="ad.destination" :options="destinations"/>
+              <template v-if="ad.slot==='splash'">
+                开屏秒数 <a-input-number v-model:value="ad.seconds" :min="1" :max="10" :precision="0"/>
+              </template>
+              <a-button type="primary" :loading="ad.saving" @click="saveAd(ad)">保存广告</a-button>
+            </a-space>
+            <div v-if="photos[ad.media]"><a-image :src="photos[ad.media]" :width="180"/></div>
+          </a-card>
+        </a-tab-pane>
         <a-tab-pane key="features" tab="功能配置">
-          <a-alert message="仅管理本地模拟功能。关闭套餐不影响已开通的有效期，关闭通话不打断已接通的线路。"/>
-          <a-table row-key="feature" :data-source="data.features" :pagination="false">
+          <a-alert message="刷新客户端后更新入口。动态广场关闭时同步暂停发布和互动。搜索、匹配、筛选、转发、复制和表情仅控制客户端入口。关闭套餐不影响已开通的有效期，关闭通话不打断已接通的线路。关闭新增置顶或免打扰不影响已有设置，用户仍可取消。"/>
+          <a-input-search v-model:value="featureQuery" allow-clear placeholder="搜索功能名称或配置键"/>
+          <a-table row-key="feature" :data-source="data.features?.filter(f=>(f.title+f.feature).toLowerCase().includes(featureQuery.trim().toLowerCase()))" :pagination="false">
             <a-table-column title="功能" data-index="title"/>
+            <a-table-column title="配置键" data-index="feature"/>
             <a-table-column title="允许新操作"><template #default="{record}">
               <a-switch :checked="record.enabled===1" @change="v=>save({feature:record.feature,enabled:v?1:0})"/>
             </template></a-table-column>
@@ -190,6 +229,37 @@
 import {ref} from 'vue';
 import {message} from 'ant-design-vue';
 import {getRequest,postRequest} from '/@/lib/axios.js';
+const destinations=['不跳转','动态广场','消息列表','我的页面'].map((label,i)=>({label,value:['none','feed','inbox','mine'][i]}));
+function chooseAd(ad,file) {
+  if(file.size>5242880 || !['image/png','image/jpeg'].includes(file.type)) {
+    message.error('请选择 5 MB 内的 JPEG 或 PNG');
+  } else ad.file=file;
+  return false;
+}
+async function saveAd(ad) {
+  if(!ad.media && !ad.file) return message.error('请先选择图片');
+  if(!ad.seconds) return message.error('请填写开屏时长');
+  const form=new FormData();
+  for(const key of ['slot','caption','destination','seconds']) form.append(key,ad[key]);
+  if(ad.file) form.append('file',ad.file);
+  ad.saving=true;
+  try {
+    const res=await postRequest('/localShop/ad',form);
+    if(ad.file) ad.media=res.data;
+    ad.file=null;
+    message.success('广告已保存');
+  } finally {ad.saving=false;}
+}
+async function toggleAd(ad,on) {
+  ad.saving=true;
+  try {
+    await postRequest('/localShop/change',{feature:ad.slot,enabled:on?1:0});
+    ad.enabled=on?1:0;
+    data.value.features.find(f=>f.feature===ad.slot).enabled=ad.enabled;
+  } finally {ad.saving=false;}
+}
+const featureQuery=ref('');
+const signoffOnly=ref(false);
 const notice=ref('');
 async function publishNotice() {
   await save({notice:notice.value});
@@ -197,9 +267,10 @@ async function publishNotice() {
 }
 const channels={wechat:'微信支付',alipay:'支付宝',legacy:'未指定'};
 const types={message:'新消息',voice:'语音',video:'视频'};
-const states={ringing:'响铃中',connecting:'接通中',connected:'通话中',ended:'已结束',interrupted:'已中断',failed:'失败',declined:'已拒绝',cancelled:'已取消',missed:'未接听',seen:'在线确认',pending:'待投递',published:'已发布',unbound:'未绑定'};
+const states={ringing:'响铃中',connecting:'接通中',connected:'通话中',ended:'已结束',interrupted:'已中断',failed:'失败',declined:'已拒绝',cancelled:'已取消',missed:'未接听',seen:'在线确认',pending:'待投递',published:'已发布',unbound:'未绑定',skipped:'已跳过'};
 const open=ref(false), tab=ref('gifts'), data=ref({}), photos=ref({}), loading=ref(false), error=ref('');
 function show(key) {
+  featureQuery.value='';
   tab.value=key;
   open.value=true;
   load();
@@ -210,6 +281,8 @@ async function load() {
   try {
     const res=await getRequest('/localShop/summary');
     data.value=res.data;
+    data.value.ads.forEach(ad=>ad.seconds=Number(ad.seconds));
+    data.value.rules.forEach(r=>r.draft=Number(r.amount));
     photos.value={};
     data.value.members.forEach(m=>m.date=m.expiry?String(m.expiry):undefined);
   } catch(e) {
@@ -219,6 +292,12 @@ async function load() {
 async function preview(key) {
   const res=await getRequest('/localShop/photo/'+key);
   photos.value[key]=res.data;
+}
+async function saveRule(record) {
+  const amount=String(record.draft);
+  await postRequest('/localShop/change',{rule:record.rule,amount,previous:record.amount});
+  record.amount=amount;
+  message.success('已保存');
 }
 async function save(change) {
   await postRequest('/localShop/change',change);

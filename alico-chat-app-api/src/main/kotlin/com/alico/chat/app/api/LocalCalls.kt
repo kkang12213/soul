@@ -43,6 +43,7 @@ class LocalCalls(private val hub:LocalHub, private val db: JdbcTemplate, private
     @GetMapping("/history")
     fun history():List<Map<String,Any?>> {
         val user=me()
+        hub.requireEnabled("callHistory")
         return db.queryForList("""SELECT caller,callee,mode,state,DATE_FORMAT(started_at,'%m-%d %H:%i') AS stamp,
           TIMESTAMPDIFF(SECOND,connected_at,ended_at) AS duration FROM local_call
           WHERE caller=? OR callee=? ORDER BY started_at DESC LIMIT 50""",user,user)

@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/v1")
 class Blog {
+    @Autowired(required=false)
+    private var localHub:LocalHub?=null
 
     @Autowired
     lateinit var carouselMapper: CarouselMapper
@@ -53,6 +55,8 @@ class Blog {
     ): BaseResponse<JSONObject> {
 
         val securityUser = JWTUtil.getSecurityUser()
+        localHub?.requireEnabled("feed")
+        localHub?.requireEnabled("comment")
         val activity = activityMapper.selectById(activityId)
         val toUser = userMapper.selectById(activity.userId)
         val activityComment = com.alico.chat.app.sql.bean.ActivityComment(
@@ -91,6 +95,8 @@ class Blog {
         if (likes != null) {
             activityLikeMapper.deleteById(likes)
         } else {
+            localHub?.requireEnabled("feed")
+            localHub?.requireEnabled("likePost")
             activityLikeMapper.insert(
                 ActivityLike(
                     activityId = activityId,

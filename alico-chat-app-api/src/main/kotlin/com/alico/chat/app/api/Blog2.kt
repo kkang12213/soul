@@ -65,6 +65,7 @@ class Blog2 {
         @RequestParam page: Long,
         @RequestParam type: String
     ): BaseResponse<JSONObject> {
+        localHub?.requireEnabled("feed")
 
         val activities = activityMapper.selectPage(
             Page(page, limit),
@@ -108,6 +109,9 @@ class Blog2 {
         @RequestParam enableHide: Int,
         @RequestParam positionCity: String,
     ): BaseResponse<JSONObject> {
+        localHub?.requireEnabled("feed")
+        localHub?.requireEnabled("publish")
+        if (images.any { it.isNotBlank() }) localHub?.requireEnabled("postImage")
         val securityUser = JWTUtil.getSecurityUser()
         val location = locationMapper.selectById(cityId)
         val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -157,6 +161,9 @@ class Blog2 {
         @RequestParam enableHide: Int,
         @RequestParam positionCity: String,
     ): BaseResponse<JSONObject> {
+        localHub?.requireEnabled("feed")
+        localHub?.requireEnabled("publish")
+        if (images.any { it.isNotBlank() }) localHub?.requireEnabled("postImage")
         activityMapper.insert(
             Activity(
                 content = content,
@@ -171,6 +178,7 @@ class Blog2 {
 
     @GetMapping("/blogArticle/{id}")
     fun getBlogArticle(@PathVariable id: Long): BaseResponse<JSONObject> {
+        localHub?.requireEnabled("feed")
 
         val activity = activityMapper.selectById(id)
         if(localHub!=null && (activity==null || activity.isHidden!=0)) throw org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND)
@@ -280,6 +288,7 @@ class Blog2 {
         @RequestParam online: String,
         @RequestParam(defaultValue = "") label: String,
     ): BaseResponse<JSONObject> {
+        localHub?.requireEnabled("feed")
         val activities = activityMapper.selectPage(
             Page(page, limit),
             QueryWrapper<Activity>().apply {

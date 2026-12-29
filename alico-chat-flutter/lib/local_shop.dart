@@ -222,17 +222,20 @@ class _ShopState extends State<_Shop> {
                     Expanded(
                         child: Text('🪙 ${owner.goldCount}',
                             style: const TextStyle(color: gold))),
-                    if (!bag)
+                    if (!bag && owner.enabled('购买'))
                       TextButton(
                           onPressed: locked || waiting || selected == null
                               ? null
                               : () => submit(true),
                           child: const Text('买入背包')),
-                    FilledButton(
+                    if (owner.enabled('送礼'))
+                      FilledButton(
                         onPressed: locked || waiting || selected == null
                             ? null
                             : () => submit(false),
                         child: Text(bag ? '背包赠送' : '赠送'))
+                    else
+                      const Text('暂停赠送', style: sub)
                   ])
                 ]))));
   }

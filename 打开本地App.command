@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+apk="$PWD/alico-chat-flutter/build/app/outputs/flutter-apk/app-debug.apk"
+if [[ ! -f "$apk" ]]; then
+  echo '请按本地体验.md 先构建 lib/local.dart 调试包。' >&2
+  exit 1
+fi
 ./本地启动.command
 sdk="$HOME/Library/Android/sdk"
 adb="$sdk/platform-tools/adb"
@@ -30,7 +35,6 @@ for attempt in {1..90};do
   sleep 2
 done
 "$adb" -s "$serial" reverse tcp:14201 tcp:14201
-apk="$HOME/.local/share/soul-dev/AlicoChat-短信登录-arm64.apk"
 "$adb" -s "$serial" reverse tcp:18388 tcp:18388
 function installLocalPackage(){
 local apk="$1" package="$2" installed

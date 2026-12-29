@@ -1,0 +1,344 @@
+import 'dart:convert';
+import 'package:alico_chat/helper/helper_sp.dart';
+import 'package:alico_chat/local.dart' as local;
+import 'package:alico_chat/local_theme.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  int? admission;
+  String? slot;
+  bool mediaTimeout = false;
+  CancelToken? mediaRequest;
+  late List<String> flags;
+  late List<Map<String, dynamic>> relations;
+  late List<String> actions;
+  late List<Map<String, dynamic>> pages;
+  bool failed = false;
+
+  Future<void> launch(WidgetTester t) async {
+    SharedPreferences.setMockInitialValues({});
+    await HelperSp.init();
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final mock = InterceptorsWrapper(onRequest: (o, h) {
+      if (o.path == '/local/media/ad-fixture') {
+        mediaRequest = o.cancelToken;
+        if (mediaTimeout) return;
+        h.resolve(Response<List<int>>(requestOptions: o, data: base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')));
+        return;
+      }
+      final q = o.queryParameters;
+      final before = q['before'];
+      if (o.path == '/local/home' && admission != null) {
+        h.reject(DioException(
+            requestOptions: o,
+            response: Response(requestOptions: o, statusCode: admission, data: {
+              'code': admission == 428 ? 'BIRTHDAY_REQUIRED' : 'AGE_RESTRICTED'
+            })));
+        return;
+      }
+      if (o.path == '/local/hub/act') {
+        final k = o.data['kind'] as String;
+        actions.add(k);
+        if (k == 'pin' || k == 'mute') {
+          relations.add({'uid': o.data['peer'], 'kind': k});
+        }
+        if (k.startsWith('un')) {
+          relations.removeWhere((r) => r['kind'] == k.substring(2));
+        }
+      }
+      if (o.path == '/local/ledger' || before != null) {
+        pages.add(q);
+        if (failed) {
+          failed = false;
+          h.reject(DioException(requestOptions: o));
+          return;
+        }
+      }
+      final Object data = switch (o.path) {
+        '/login' => {
+            'code': 0,
+            'data': {'token': 'fixture', 'userId': 1, 'nickname': '测试'}
+          },
+        '/local/home' => {
+            'profile': {'name': '测试'},
+            'photos': [],
+            'gold': 20,
+            'daily': 100000,
+            'memberDaily': 25,
+            'packs': [800],
+            'prices': [11],
+            'recharges': [],
+            'presents': [],
+            'signed': false,
+            'week': List.filled(7, false),
+            'ledger': [],
+            'hub': {
+              'online': [],
+              'relations': relations,
+              'cases': [],
+              'features': flags,
+              'ads': [
+                if (slot != null)
+                  {'slot': slot, 'caption': '活动测试', 'media': 'ad-fixture',
+                   'seconds': 3, 'destination': 'mine'}
+              ],
+              'favorites': []
+            },
+            'users': [
+              for (final uid in [2, 3])
+                <String, dynamic>{
+                  'uid': uid,
+                  'name': '好友$uid',
+                  'following': 0,
+                  'fan': 0,
+                  'lastId': uid,
+                  'giftCost': 0,
+                  'lastText': '内容$uid',
+                  'stamp': '10:00'
+                }
+            ]
+          },
+        '/v2/blog' => {
+            'code': 0,
+            'data': {'list': []}
+          },
+        '/local/thread' => [
+            for (int n = before == null ? 101 : 1;
+                n >= (before == null ? 2 : 1);
+                n--)
+              {
+                'id': n,
+                'sender': 2,
+                'body': '消息$n',
+                'stamp': '10:00',
+                'recalled': 0,
+                'cost': 0,
+                'seen': 1
+              }
+          ],
+        '/local/ledger' => [
+            {
+              'id': 7,
+              'kind': '测试流水',
+              'amount': q['direction'] == 'out' ? -2 : 10,
+              'stamp': '2026-01-01'
+            }
+          ],
+        '/local/hub/act' => {'ok': true},
+        _ => throw StateError(o.path)
+      };
+      h.resolve(Response(requestOptions: o, data: data));
+    });
+    local.api.interceptors.add(mock);
+    addTearDown(() => local.api.interceptors.remove(mock));
+    await t.pumpWidget(MaterialApp(theme: theme, home: const local.Social()));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester t, Finder f) async {
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> finish(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 12));
+  }
+
+  setUp(() {
+    slot = null;
+    mediaTimeout = false;
+    mediaRequest = null;
+    flags = ['pin', 'mute', 'signoff', 'history', 'ledger', 'visit'];
+    relations = [];
+    actions = [];
+    pages = [];
+    admission = null;
+    failed = false;
+  });
+
+  testWidgets('缺生日不能进首页，开关恢复后重新检查', (t) async {
+    admission = 428;
+    await launch(t);
+    expect(find.text('填写生日'), findsOneWidget);
+    expect(find.text('首页'), findsNothing);
+    admission = null;
+    await tap(t, find.text('重新检查'));
+    expect(find.text('首页'), findsOneWidget);
+    await finish(t);
+  });
+  testWidgets('未通过年龄检查仍可联系支持', (t) async {
+    admission = 403;
+    await launch(t);
+    expect(find.text('联系客服'), findsOneWidget);
+    expect(find.text('填写生日'), findsNothing);
+    await finish(t);
+  });
+  testWidgets('会话置顶与静音，停用后允许撤销', (t) async {
+    await launch(t);
+    await tap(t, find.text('消息'));
+    await tap(t, find.byTooltip('会话设置').last);
+    await tap(t, find.text('置顶会话'));
+    expect(t.getTopLeft(find.text('内容3')).dy,
+        lessThan(t.getTopLeft(find.text('内容2')).dy));
+    await tap(t, find.byTooltip('会话设置').first);
+    await tap(t, find.text('消息免打扰'));
+    flags.clear();
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    await tap(t, find.byTooltip('会话设置').first);
+    await tap(t, find.text('恢复提醒'));
+    await tap(t, find.byTooltip('会话设置').first);
+    await tap(t, find.text('取消置顶'));
+    expect(actions, ['pin', 'mute', 'unmute', 'unpin']);
+    expect(find.byTooltip('会话设置'), findsNothing);
+    await finish(t);
+  });
+  testWidgets('历史页用最早消息作为游标，加载失败原页重试', (t) async {
+    await launch(t);
+    await tap(t, find.text('消息'));
+    await tap(t, find.text('内容2'));
+    failed = true;
+    await tap(t, find.text('查看更早的消息'));
+    await tap(t, find.text('加载失败 · 重试'));
+    expect(pages.map((p) => p['before']), [2, 2]);
+    expect(find.text('消息1'), findsOneWidget);
+    expect(find.text('没有更早记录了'), findsOneWidget);
+    await finish(t);
+  });
+  testWidgets('签到按钮和七天日历同步显示最大配置', (t) async {
+    flags.add('签到');
+    await launch(t);
+    await tap(t, find.text('我的'));
+    expect(find.text('签到 +100000'), findsOneWidget);
+    expect(find.text('+100000'), findsNWidgets(7));
+    await finish(t);
+  });
+  testWidgets('无渠道仍可查看充值记录', (t) async {
+    flags.add('recharge');
+    await launch(t);
+    await tap(t, find.text('我的'));
+    await tap(t, find.text('充值 · 20'));
+    expect(find.text('暂无可用充值档位或渠道'), findsOneWidget);
+    await tap(t, find.text('充值记录'));
+    expect(find.text('暂无充值记录'), findsOneWidget);
+    await finish(t);
+  });
+  for (final open in [false, true]) {
+    testWidgets('发现、动态与聊天入口随后台更新 open=$open', (t) async {
+      if (open) {
+        flags.addAll([
+          'match', 'randomMatch', 'newUsers', 'filters', 'city', 'userSearch',
+          'feed', 'hot', 'publish', 'postSearch', 'sessionSearch', 'callHistory',
+          'textChat', 'chatImage', 'emoji', 'chatSearch'
+        ]);
+      }
+      await launch(t);
+      final expected = open ? findsOneWidget : findsNothing;
+      expect(find.text('兴趣匹配'), expected);
+      expect(find.text('认识新人'), expected);
+      expect(find.text('新人'), expected);
+      expect(find.byTooltip('筛选'), expected);
+      expect(find.byTooltip('搜索用户'), expected);
+      await tap(t, find.text('动态'));
+      expect(find.text('动态广场暂未开放'), open ? findsNothing : findsOneWidget);
+      expect(find.text('热门'), expected);
+      expect(find.text('同城'), expected);
+      expect(find.byType(FloatingActionButton), expected);
+      expect(find.byTooltip('搜索动态'), expected);
+      await tap(t, find.text('消息'));
+      expect(find.byTooltip('搜索会话'), expected);
+      expect(find.byTooltip('通话记录'), expected);
+      await tap(t, find.text('内容2'));
+      for (final name in ['发送', '发送图片', '表情', '搜索聊天记录']) {
+        expect(find.byTooltip(name), expected);
+      }
+      await finish(t);
+    });
+  }
+
+  testWidgets('开屏可跳过，刷新不会重复展示', (t) async {
+    flags.add(slot = 'splash');
+    await launch(t);
+    await tap(t, find.text('跳过 3'));
+    await tap(t, find.text('消息'));
+    await tap(t, find.byTooltip('刷新'));
+    expect(find.text('活动测试'), findsNothing);
+    await finish(t);
+  });
+  testWidgets('开屏倒计时自动进入首页', (t) async {
+    flags.add(slot = 'splash');
+    await launch(t);
+    expect(find.text('活动测试'), findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
+    expect(find.text('首页'), findsOneWidget);
+    await finish(t);
+  });
+  testWidgets('图片加载中跳过开屏会取消请求', (t) async {
+    flags.add(slot = 'splash');
+    mediaTimeout = true;
+    await launch(t);
+    await tap(t, find.text('跳过 3'));
+    expect(find.text('首页'), findsOneWidget);
+    expect(mediaRequest?.isCancelled, isTrue);
+    await finish(t);
+  });
+  testWidgets('开屏请求超时可进入首页', (t) async {
+    flags.add(slot = 'splash');
+    mediaTimeout = true;
+    await launch(t);
+    await t.pump(const Duration(seconds: 2));
+    await t.pumpAndSettle();
+    expect(find.text('首页'), findsOneWidget);
+    expect(mediaRequest?.isCancelled, isTrue);
+    await finish(t);
+  });
+  testWidgets('横幅关闭时即使有旧素材也不展示', (t) async {
+    slot = 'banner';
+    await launch(t);
+    expect(find.text('活动测试'), findsNothing);
+    await finish(t);
+  });
+  for (final placement in ['splash', 'banner']) {
+    testWidgets('点击 $placement 查看详情进入我的', (t) async {
+      flags.add(slot = placement);
+      await launch(t);
+      await tap(t, find.text('查看详情'));
+      expect(find.text('每日签到'), findsOneWidget);
+      await finish(t);
+    });
+  }
+
+  testWidgets('账单按收支过滤', (t) async {
+    await launch(t);
+    await tap(t, find.text('我的'));
+    await tap(t, find.text('完整账单'));
+    await tap(t, find.text('支出'));
+    expect(find.text('-2 金币'), findsOneWidget);
+    await tap(t, find.text('收入'));
+    expect(find.text('+10 金币'), findsOneWidget);
+    expect(pages.map((p) => p['direction']), ['all', 'out', 'in']);
+    await finish(t);
+  });
+  testWidgets('注销需二次确认，取消不发请求', (t) async {
+    await launch(t);
+    await tap(t, find.text('我的'));
+    await tap(t, find.text('隐私与账号'));
+    await tap(t, find.text('提交注销申请'));
+    await tap(t, find.text('取消'));
+    expect(actions, isEmpty);
+    await tap(t, find.text('隐私与账号'));
+    await tap(t, find.text('提交注销申请'));
+    await tap(t, find.text('确认'));
+    expect(actions, ['注销申请']);
+    await finish(t);
+  });
+}

@@ -88,6 +88,7 @@ class User {
                 }
             }
         } ?: let {
+            localHub?.requireEnabled("follow")
             userLikeMapper.insert(UserLike(userId = current, likeUserId = userId))
             return BaseResponse<JSONObject>().apply {
                 data = JSONObject().apply {

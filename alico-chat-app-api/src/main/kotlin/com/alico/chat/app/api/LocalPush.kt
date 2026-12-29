@@ -18,7 +18,7 @@ import java.util.UUID
 @RestController
 @Profile("local")
 @RequestMapping("/local/notify")
-class LocalPush(private val db: JdbcTemplate) {
+class LocalPush(private val hub:LocalHub, private val db: JdbcTemplate, private val publisher: org.springframework.context.ApplicationEventPublisher) {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
     private fun me() = JWTUtil.getSecurityUser()?.user?.userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
 
@@ -30,6 +30,7 @@ class LocalPush(private val db: JdbcTemplate) {
             db.update("DELETE FROM local_subscription WHERE user_id=? AND device=?",user,device.toString())
             return mapOf("topic" to "")
         }
+        hub.requireEnabled("push")
         val topic = db.queryForList("SELECT topic FROM local_subscription WHERE user_id=? AND device=?",String::class.java,user,device.toString()).firstOrNull()
             ?: UUID.randomUUID().toString().replace("-","")
         db.update("DELETE FROM local_subscription WHERE user_id=? OR device=?",user,device.toString())
@@ -42,7 +43,15 @@ class LocalPush(private val db: JdbcTemplate) {
         db.update("UPDATE local_delivery SET state='seen' WHERE recipient=? AND kind=? AND ref_id=? AND state='pending'",me(),kind,ref)
     }
 
+    fun message(sender:Int, recipient:Int, id:Long) {
+        val muted = db.queryForList("SELECT 1 FROM local_relation WHERE owner=? AND peer=? AND kind='mute'",
+            recipient,sender).isNotEmpty()
+        if (!muted) enqueue(recipient,"message",id.toString())
+        publisher.publishEvent(MessageCommitted(sender,recipient,id,muted))
+    }
+
     fun enqueue(user:Int, kind:String, ref:String) {
+        if (!hub.enabled("push")) return
         db.update("""INSERT INTO local_delivery(recipient,kind,ref_id,state,due_at)
           VALUES (?,?,?,'pending',DATE_ADD(NOW(),INTERVAL 3 SECOND))""",user,kind,ref)
     }
@@ -52,6 +61,10 @@ class LocalPush(private val db: JdbcTemplate) {
         val rows = db.queryForList("""SELECT d.id,d.kind,s.topic FROM local_delivery d
             LEFT JOIN local_subscription s ON d.recipient=s.user_id AND s.enabled=1
             WHERE d.state='pending' AND d.due_at<=NOW() ORDER BY d.id LIMIT 30""")
+        if (rows.isNotEmpty() && !hub.enabled("push")) {
+            db.update("UPDATE local_delivery SET state='skipped' WHERE state='pending' AND due_at<=NOW()")
+            return
+        }
         for (row in rows) {
             val id = row["id"]
             val topic = row["topic"]

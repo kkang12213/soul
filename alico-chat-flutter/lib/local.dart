@@ -11,11 +11,15 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'helper/helper_sp.dart';
 import 'http/http_client.dart';
+import 'local_chat_search.dart';
+import 'local_match.dart';
 import 'local_theme.dart';
+part 'local_ads.dart';
 part 'local_shop.dart';
 part 'local_sms.dart';
 part 'local_live.dart';
 part 'local_hub.dart';
+part 'local_records.dart';
 part 'local_call.dart';
 
 Future<void> main() async {
@@ -47,9 +51,12 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   }
 
   void expired() {
+    drafts.clear();
+    keywords.fillRange(0, keywords.length, '');
     if (mounted) {
       setState(() {
         data = null;
+        admissionStatus = null;
         error = '会话已失效，点击重新登录';
       });
     }
@@ -75,11 +82,34 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   String region = '';
   int? minAge,maxAge;
   String search = "";
+  final keywords = ['', '', ''];
+  final drafts = <int, ({String text, String requestId})>{};
   int page = 0, filter = 0, id = 0, account = 1;
   String name = '', error = '';
+  int? admissionStatus;
   bool busy = false;
   RowData? data;
   List posts = [];
+  bool checkSplash = true;
+  RowData? splash;
+  RowData? adFor(String slot) {
+    for (final ad in hub['ads'] ?? const []) {
+      if (ad['slot']==slot && enabled(slot)) return ad;
+    }
+    return null;
+  }
+
+  void openAd(String destination) {
+    setState(() {
+      splash = null;
+      page = switch (destination) {
+        'feed' when enabled('feed') => 1,
+        'inbox' => 2,
+        'mine' => 3,
+        _ => page,
+      };
+    });
+  }
   final tabs = ['首页', '动态', '消息', '我的'];
   final symbols = [
     Icons.home_rounded,
@@ -88,6 +118,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     Icons.person_rounded
   ];
   List get users => data!['users'];
+  int get signReward => data![vip ? 'memberDaily' : 'daily'];
   int get goldCount => data!['gold'];
   @override
   void initState() {
@@ -99,9 +130,12 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   }
 
   Future<void> start([RowData? verified]) async {
+    drafts.clear();
+    keywords.fillRange(0, keywords.length, '');
     live.close();
     setState(() {
       data = null;
+      admissionStatus = null;
       error = '';
     });
     try {
@@ -120,8 +154,16 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   }
 
   Future<void> load() async {
-    final home = await api.get('/local/home');
-    final feed = await api.get('/v2/blog', queryParameters: {
+    final Response home;
+    try {
+      home = await api.get('/local/home');
+    } on DioException catch (e) {
+      if (!showAdmission(e)) rethrow;
+      return;
+    }
+    final feed = !(home.data['hub']['features'] as List).contains('feed')
+        ? {'list': []}
+        : await api.get('/v2/blog', queryParameters: {
       'sort': '0',
       'online': '0',
       'page': 1,
@@ -129,7 +171,30 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     }).checkResponse();
     if (mounted) {
       setState(() {
+        admissionStatus = null;
         data = home.data;
+        if (checkSplash) {
+          checkSplash = false;
+          splash = adFor('splash');
+        } else if (splash?['media'] != adFor('splash')?['media']) {
+          splash = null;
+        }
+        if (!enabled('userSearch')) search = '';
+        if (!enabled('sessionSearch')) keywords[2] = '';
+        if (!enabled('postSearch') || !enabled('feed')) keywords[1] = '';
+        if (!enabled('filters')) {
+          region = '';
+          minAge = maxAge = null;
+          if (filter == 3 || filter == 4) filter = 0;
+        }
+        if ((filter == 5 && !enabled('online')) || (filter == 6 && !enabled('city')) ||
+            (filter == 1 && !enabled('newUsers'))) {
+          filter = 0;
+        }
+        if (!enabled('feed') || (feedTab == '同城' && !enabled('city')) ||
+            (feedTab == '热门' && !enabled('hot'))) {
+          feedTab = '广场';
+        }
         name = data!['profile']['name'];
         final visiblePhotos = {for (final m in data!['photos']) m['post']};
         posts = (feed['list'] as List)
@@ -141,6 +206,55 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     }
   }
 
+  bool showAdmission(DioException e) {
+    final status = e.response?.statusCode;
+    final body = e.response?.data;
+    if (!mounted || body is! Map) return false;
+    if (!(status == 428 && body['code'] == 'BIRTHDAY_REQUIRED') &&
+        !(status == 403 && body['code'] == 'AGE_RESTRICTED')) {
+      return false;
+    }
+    live.close();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    setState(() {
+      admissionStatus = status;
+      data = null;
+      posts = [];
+      drafts.clear();
+      page = 0;
+    });
+    return true;
+  }
+
+  Widget admissionPage() => Scaffold(
+    appBar: AppBar(title: const Text('年龄确认')),
+    body: SafeArea(child: ListView(padding: const EdgeInsets.all(pad), children: [
+      const Text('本地交友功能仅限年满 18 岁的用户', style: titleStyle),
+      const SizedBox(height: gap),
+      if (admissionStatus == 428) ...[
+        const Text('生日将保存到个人资料，其他用户只能看到年龄。此处仅校验填写的日期，不是实名核验。', style: sub),
+        FilledButton(onPressed: () async {
+          final date = await showDatePicker(context: context, firstDate: DateTime(1900),
+              lastDate: DateTime.now(), initialDate: DateTime.now());
+          if (date == null || !mounted) return;
+          final birthday = date.toIso8601String().split('T').first;
+          if (await prompt('确认保存生日？', birthday, fixed: true) == null || !mounted) return;
+          await run(() async {
+            await api.post('/local/admission', data: {'birthday': birthday});
+            await load();
+            if (mounted) live.connect();
+          });
+        }, child: const Text('填写生日')),
+      ] else
+        const Text('当前资料未通过年龄校验。如生日有误，可提交客服工单。', style: sub),
+      TextButton(onPressed: () => run(() async {
+        await load();
+        if (mounted) live.connect();
+      }), child: const Text('重新检查')),
+      TextButton(onPressed: () => hubAction('客服'), child: const Text('联系客服')),
+      TextButton(onPressed: requestSignoff, child: const Text('申请注销账号')),
+    ])));
+
   void toast(String s) {
     if (mounted) {
       ScaffoldMessenger.of(context)
@@ -149,24 +263,22 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> run(Future<void> Function() fn) async {
+  Future<bool> run(Future<void> Function() fn, {ValueChanged<String>? onFailure}) async {
     if (busy) return false;
     busy = true;
     try {
       await fn();
       return true;
     } catch (e) {
+      if (e is DioException && showAdmission(e)) return false;
       if (e is DioException && e.response?.statusCode == 401) {
         if (mounted) {
           Navigator.of(context).popUntil((route) => route.isFirst);
-          setState(() {
-            data = null;
-            error = '会话已失效，点击重新登录';
-          });
+          expired();
         }
         return false;
       }
-      toast(e is FormatException
+      (onFailure ?? toast)(e is FormatException
           ? e.message
           : e is DioException && e.response?.statusCode == 400
               ? e.response!.data['message']
@@ -178,14 +290,14 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   }
 
   Future<void> action(String kind,
-      {int peer = 0, String value = '', int price = 0, String? channel}) async {
+      {int peer = 0, String value = '', int price = 0, String? channel, String? requestId}) async {
     await api.post('/local/action', data: {
       'kind': kind,
       if(channel!=null) 'channel':channel,
       'price': price,
       'peer': peer,
       'value': value,
-      'requestId': DateTime.now().microsecondsSinceEpoch.toString()
+      'requestId': requestId ?? DateTime.now().microsecondsSinceEpoch.toString()
     });
   }
 
@@ -209,7 +321,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   bool get vip => data!['profile']['member'] == 1;
   Map person(int uid) => uid == id
       ? data!['profile']
-      : users.firstWhere((u) => u['uid'] == uid, orElse: () => {});
+      : users.firstWhere((u) => u['uid'] == uid, orElse: () => <String, dynamic>{});
   Widget personName(int uid, String label) => Text.rich(
       TextSpan(children: [
         TextSpan(text: label),
@@ -306,10 +418,11 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                       const ListTile(
                           leading: Icon(Icons.workspace_premium, color: gold),
                           title: Text('昵称专属会员徽章')),
-                      const ListTile(
-                          leading: Icon(Icons.paid, color: gold),
-                          title: Text('每日签到双倍金币'),
-                          subtitle: Text('未签到时领取 20 金币，当日不重复领取')),
+                      if (enabled('签到'))
+                        ListTile(
+                          leading: const Icon(Icons.paid, color: gold),
+                          title: const Text('会员每日签到'),
+                          subtitle: Text("未签到时领取 ${data!['memberDaily']} 金币，当日不重复领取")),
                       const ListTile(
                           leading: Icon(Icons.card_giftcard, color: gold),
                           title: Text('解锁会员专属礼物')),
@@ -391,7 +504,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                         contentPadding: EdgeInsets.zero,
                         title: Text(extra['birthday']!.isEmpty ? '选择生日' : extra['birthday']!),
                         subtitle: const Text('对外只展示年龄',style:sub),
-                        trailing: extra['birthday']!.isEmpty ? null : IconButton(
+                        trailing: extra['birthday']!.isEmpty || enabled('adult') ? null : IconButton(
                           tooltip:'清除生日',icon:const Icon(Icons.close),
                           onPressed:()=>update(()=>extra['birthday']='')),
                         onTap: () async {
@@ -533,11 +646,16 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                           ? interests(u).join(' · ')
                           : '共同兴趣 · ${common(u).join(' · ')}',
                       style: const TextStyle(color: lilac)),
-                  TextButton(
+                  if (enabled('follow') || u['following'] > 0) TextButton(
                       onPressed: () => Navigator.pop(c, false),
                       child: Text(u['following'] > 0 ? '取消关注' : '关注')),
                   Wrap(spacing:gap,alignment:WrapAlignment.center,children:[
-                    for(final pair in [(has(uid,'heart')?'unheart':'heart',has(uid,'heart')?'取消心动':'心动'),('相亲预约','相亲预约'),('举报','举报'),('block','拉黑')])
+                    for (final pair in [
+                      if (has(uid, 'heart')) ('unheart', '取消心动')
+                      else if (enabled('heart')) ('heart', '心动'),
+                      if (enabled('相亲预约')) ('相亲预约', '相亲预约'),
+                      ('举报', '举报'), ('block', '拉黑')
+                    ])
                       ActionChip(label:Text(pair.$2),onPressed:()=>Navigator.pop(c,pair.$1))
                   ]),
                   const SizedBox(height: pad),
@@ -565,22 +683,40 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   ].join(' | ');
 
   Future<void> findPeople() async {
-    var draft = search;
+    final target = page;
+    final initial = target == 0 ? search : keywords[target];
+    var draft = initial;
     final result = await showDialog<String>(context:context,builder:(c)=>AlertDialog(
-      title:const Text('搜索用户'),
-      content:TextFormField(initialValue:search,autofocus:true,
-        decoration:const InputDecoration(hintText:'昵称、ID 或职业'),
+      title:Text(['搜索用户', '搜索动态', '搜索会话'][target]),
+      content:TextFormField(initialValue:initial,autofocus:true,
+        decoration:InputDecoration(hintText:['昵称、ID 或职业', '已加载动态的正文或作者', '昵称、ID 或最近一条消息'][target]),
         textInputAction:TextInputAction.search,onChanged:(v)=>draft=v,
         onFieldSubmitted:(v)=>Navigator.pop(c,v)),
       actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('取消')),
         FilledButton(onPressed:()=>Navigator.pop(c,draft),child:const Text('搜索'))]));
-    if(result!=null&&mounted) setState((){search=result.trim().toLowerCase();filter=0;});
+    if (result == null || !mounted) return;
+    setState(() {
+      final keyword = result.trim().toLowerCase();
+      if (target == 0) {
+        search = keyword;
+        filter = 0;
+      } else {
+        keywords[target] = keyword;
+      }
+    });
   }
+
+  bool matches(int tab, List fields) => keywords[tab].isEmpty ||
+      fields.any((v) => (v ?? '').toString().toLowerCase().contains(keywords[tab]));
+
+  Widget keywordChip(int tab) => InputChip(
+      label: Text(keywords[tab], overflow: TextOverflow.ellipsis),
+      onDeleted: () => setState(() => keywords[tab] = ''));
 
   Widget people(bool inbox) {
     final list = users
         .where((u) => inbox
-            ? u['lastId'] != null
+            ? u['lastId'] != null && matches(2, [u['name'], u['uid'], u['lastText']])
             : switch (filter) {
                 2 => has(u['uid'],'heart'),
                 5 => online(u['uid']),
@@ -590,6 +726,18 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                 _ => true
               })
         .toList();
+    final pinned = <int>{}, silenced = <int>{};
+    if (inbox) {
+      for (final row in relations) {
+        if (row['kind'] == 'pin') pinned.add(row['uid']);
+        if (row['kind'] == 'mute') silenced.add(row['uid']);
+      }
+      if (pinned.isNotEmpty) {
+        final first = list.where((u) => pinned.contains(u['uid'])).toList();
+        list.removeWhere((u) => pinned.contains(u['uid']));
+        list.insertAll(0, first);
+      }
+    }
     if(!inbox){
       list.removeWhere((u)=>has(u['uid'],'block')||
         (region.isNotEmpty&&region!=u['city'])||
@@ -606,27 +754,25 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       list.sort((a, b) => a['uid'].compareTo(b['uid']));
     }
     return Column(children: [
+      if (!inbox && adFor('banner') != null)
+        _AdView(ad: adFor('banner')!, onOpen: openAd, feed: enabled('feed'),
+            key: ValueKey(adFor('banner')!['media'])),
       if (!inbox)
         Row(children: [
           for (int i = 0; i < 2; i++)
-            Expanded(
+            if (enabled(i == 0 ? 'match' : 'randomMatch')) Expanded(
                 child: InkWell(
                     onTap: () {
-                      final pool = list
-                          .where((u) => i == 0
-                              ? common(u).isNotEmpty
-                              : u['lastId'] == null)
-                          .toList();
-                      if (pool.isEmpty) {
+                      final mine = i == 0 ? interests(data!['profile']) : null;
+                      final match = pickMatch(list, (u) {
+                        if (mine == null) return u['lastId'] == null ? 1 : 0;
+                        return interests(u).where(mine.contains).length;
+                      }, Random());
+                      if (match == null) {
                         toast(i == 0 ? '暂无共同兴趣，去我的页面编辑兴趣吧' : '已经和所有人聊过啦');
                         return;
                       }
-                      pool.shuffle(Random());
-                      if (i == 0) {
-                        pool.sort((a, b) =>
-                            common(b).length.compareTo(common(a).length));
-                      }
-                      profile(pool.first);
+                      profile(match);
                     },
                     child: Padding(
                         padding: EdgeInsets.only(right: i == 0 ? gap : 0),
@@ -660,7 +806,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       if (!inbox)
         Row(children: [
           for (int i = 0; i < 3; i++)
-            InkWell(
+            if (i != 1 || enabled('newUsers')) InkWell(
                 onTap: () => setState(() => filter = i),
                 child: Padding(
                     padding: const EdgeInsets.only(right: pad),
@@ -674,8 +820,8 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                           color: i == filter ? accent : Colors.transparent)
                     ]))),
           const Spacer(),
-          IconButton(tooltip:'搜索用户',onPressed:findPeople,icon:const Icon(Icons.search,color:muted)),
-          PopupMenuButton<int>(
+          if (enabled('userSearch')) IconButton(tooltip:'搜索用户',onPressed:findPeople,icon:const Icon(Icons.search,color:muted)),
+          if (enabled('filters') || enabled('online') || enabled('city')) PopupMenuButton<int>(
               tooltip: '筛选',
               initialValue: filter,
               onSelected: (i) {
@@ -683,13 +829,13 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                 if(i==6&&(data!['profile']['city']??'')==''){toast('请先编辑所在城市');return;}
                 setState(() {filter=i;if(i==0){region='';minAge=null;maxAge=null;search='';}});
               },
-              itemBuilder: (_) => const [
-                    PopupMenuItem(value: 0, child: Text('全部')),
-                    PopupMenuItem(value: 3, child: Text('男生')),
-                    PopupMenuItem(value: 4, child: Text('女生')),
-                    PopupMenuItem(value: 5, child: Text('在线用户')),
-                    PopupMenuItem(value: 6, child: Text('同城交友')),
-                    PopupMenuItem(value: 7, child: Text('年龄和城市'))
+              itemBuilder: (_) => [
+                    const PopupMenuItem(value: 0, child: Text('全部')),
+                    if (enabled('filters')) const PopupMenuItem(value: 3, child: Text('男生')),
+                    if (enabled('filters')) const PopupMenuItem(value: 4, child: Text('女生')),
+                    if (enabled('online')) const PopupMenuItem(value: 5, child: Text('在线用户')),
+                    if (enabled('city')) const PopupMenuItem(value: 6, child: Text('同城交友')),
+                    if (enabled('filters')) const PopupMenuItem(value: 7, child: Text('年龄和城市'))
                   ],
               icon: Icon(Icons.tune, color: filter > 2 ? accent : muted))
         ]),
@@ -699,7 +845,10 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       if (!inbox && search.isNotEmpty)
         InputChip(label:Text(list.isEmpty?'未找到匹配的用户':search,overflow:TextOverflow.ellipsis),
           onDeleted:()=>setState(()=>search='')),
-      if (list.isEmpty && (inbox || search.isEmpty))
+      if (inbox && keywords[2].isNotEmpty) keywordChip(2),
+      if (inbox && keywords[2].isNotEmpty && list.isEmpty)
+        const Text('未找到匹配的会话', style: sub),
+      if (list.isEmpty && (inbox ? keywords[2].isEmpty : search.isEmpty))
         const Padding(
             padding: EdgeInsets.all(pad),
             child: Text('这里还没有人，去推荐看看吧', style: sub)),
@@ -709,7 +858,14 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
             minTileHeight: rowHeight,
             onTap: () => inbox ? chat(u) : profile(u),
             leading: portrait(u['uid']),
-            title: Row(children:[Flexible(child:personName(u['uid'],u['name'])),if(online(u['uid']))const Text(' · 在线',style:sub)]),
+            title: Row(children:[
+              Flexible(child:personName(u['uid'],u['name'])),
+              if (pinned.contains(u['uid']))
+                const Icon(Icons.push_pin, size: pad, color: accent, semanticLabel: '已置顶'),
+              if (silenced.contains(u['uid']))
+                const Icon(Icons.notifications_off_outlined, size: pad, color: muted, semanticLabel: '已免打扰'),
+              if(online(u['uid']))const Text(' · 在线',style:sub)
+            ]),
             subtitle: !inbox && details(u).isNotEmpty ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,children:[
               Text(details(u),maxLines:1,overflow:TextOverflow.ellipsis,style:tileText),
@@ -724,7 +880,10 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                 overflow: TextOverflow.ellipsis,
                 style: sub),
             trailing: inbox
-                ? Text(u['stamp'], style: sub)
+                ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(u['stamp'], style: sub),
+                    conversationMenu(u['uid'], pinned.contains(u['uid']), silenced.contains(u['uid'])),
+                  ])
                 : TextButton.icon(
                     onPressed: () => chat(u),
                     icon: const Icon(Icons.chat_bubble_rounded,
@@ -752,7 +911,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                               const InputDecoration(hintText: '分享今天的小事…')),
                       if (photo != null)
                         Image.file(File(photo!.path), height: avatarSize * 2),
-                      TextButton.icon(
+                      if (enabled('postImage')) TextButton.icon(
                           icon: const Icon(Icons.photo),
                           label: Text(photo == null ? '选择图片' : '移除图片'),
                           onPressed: () async {
@@ -793,8 +952,10 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
 
   String feedTab='广场';
   Widget feed(){
+    if (!enabled('feed')) return const Center(child: Text('动态广场暂未开放', style: sub));
     final visible=posts.where((p){
       if(has(p['userId'],'block'))return false;
+      if (!matches(1, [p['content'], p['nickname']])) return false;
       if(feedTab=='同城')return (data!['profile']['city']??'')!=''&&person(p['userId'])['city']==data!['profile']['city'];
       if(feedTab=='收藏')return hub['favorites'].contains(p['activityId']);
       return true;
@@ -803,12 +964,14 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     if(feedTab=='热门')visible.sort((a,b)=>score(b).compareTo(score(a)));
     return Column(children: [
         Wrap(spacing:smallGap,children:[
-          for(final tab in ['广场','同城','热门','收藏'])
+          for(final tab in ['广场',if(enabled('city')) '同城',if(enabled('hot')) '热门','收藏'])
             ChoiceChip(label:Text(tab,style:paymentText),selectedColor:warmCard.first,showCheckmark:false,
               selected:feedTab==tab,onSelected:(_)=>setState(()=>feedTab=tab))
         ]),
         const SizedBox(height:gap),
-        if (visible.isEmpty) const Text('还没有动态，分享第一条吧'),
+        if (keywords[1].isNotEmpty) keywordChip(1),
+        if (visible.isEmpty)
+          Text(keywords[1].isEmpty ? '暂无动态' : '没有匹配的动态'),
         for (final p in visible)
           box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
@@ -837,12 +1000,13 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                   child: Text("${item['username']}：${item['comment']}",
                       style: sub)),
             Wrap(alignment:WrapAlignment.end,children:[
-              IconButton(tooltip:'收藏动态',icon:Icon(hub['favorites'].contains(p['activityId'])?Icons.bookmark:Icons.bookmark_outline,color:gold),
+              if (enabled('favorite') || hub['favorites'].contains(p['activityId']))
+                IconButton(tooltip:hub['favorites'].contains(p['activityId']) ? '取消收藏' : '收藏动态',icon:Icon(hub['favorites'].contains(p['activityId'])?Icons.bookmark:Icons.bookmark_outline,color:gold),
                 onPressed:()=>run(()async{
                   await api.post('/local/hub/act',data:{'kind':hub['favorites'].contains(p['activityId'])?'unfavorite':'favorite','peer':p['activityId']});
                   await load();
                 })),
-              IconButton(tooltip:'分享给好友',icon:const Icon(Icons.share_outlined),
+              if (enabled('share') && enabled('textChat')) IconButton(tooltip:'分享给好友',icon:const Icon(Icons.share_outlined),
                 onPressed:()async{
                   final target=await showModalBottomSheet<int>(context:context,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,children:[
                     const ListTile(title:Text('转发动态摘要',style:heading)),
@@ -856,7 +1020,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                     if(mounted)toast('已转发动态摘要');
                   });
                 }),
-              TextButton.icon(
+              if (enabled('likePost') || p['liked'] == true) TextButton.icon(
                   onPressed: () => run(() async {
                         await api.post('/v1/activityLike', data: {
                           'activity_id': p['activityId']
@@ -866,7 +1030,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                   icon:
                       Icon(p['liked'] ? Icons.favorite : Icons.favorite_border),
                   label: Text('${p['likeCount']}')),
-              TextButton(
+              if (enabled('comment')) TextButton(
                   onPressed: () => comment(p),
                   child: Text("评论 ${p['commentCount'] ?? 0}")),
               if (p['userId'] != id)
@@ -882,7 +1046,8 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
     if(!hub['features'].contains('recharge')){toast('模拟充值暂未开放');return;}
     int choice = 0;
     const channels = {'wechat':'微信支付','alipay':'支付宝'};
-    String channel = 'wechat';
+    final available = channels.entries.where((e) => enabled(e.key)).toList();
+    String channel = available.isEmpty ? '' : available.first.key;
     final prices = data!['prices'];
     final records = data!['recharges'] as List;
     final packs = data!['packs'];
@@ -908,9 +1073,9 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                         child: Padding(
                             padding: const EdgeInsets.all(gap),
                             child: FilledButton(
-                                onPressed: () =>
+                                onPressed: packs.isEmpty || available.isEmpty ? null : () =>
                                     Navigator.pop(c, packs[choice]),
-                                child: Text('立即模拟充值 · ¥${prices[choice]}')))),
+                                child: Text(packs.isEmpty || available.isEmpty ? '暂无可用充值档位或渠道' : '立即模拟充值 · ¥${prices[choice]}')))),
                     body: ListView(children: [
                       Container(
                           padding: const EdgeInsets.all(pad),
@@ -969,7 +1134,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                                     ]),
                                 const SizedBox(height: smallGap),
                                 const Text('请选择支付方式',style:sub),
-                                Wrap(children:[for(final e in channels.entries)
+                                Wrap(children:[for(final e in available)
                                   ChoiceChip(label:Text(e.value,style:paymentText),checkmarkColor:accent,
                                     selectedColor:warmCard.first,selected:channel==e.key,
                                     onSelected:(_)=>update(()=>channel=e.key))]),
@@ -981,7 +1146,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                     ])))));
     if (amount != null) {
       await run(() async {
-        await action('模拟充值', value: '$amount',channel:channel);
+        await action('模拟充值', value: '$amount',channel:channel,price:prices[choice]);
         await load();
         toast('已模拟充值 $amount 金币');
       });
@@ -994,17 +1159,17 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
             leading: IconButton(
                 padding: EdgeInsets.zero,
                 tooltip: '更换头像',
-                onPressed: changeAvatar,
+                onPressed: enabled('avatar') ? changeAvatar : null,
                 icon: Stack(children: [
                   IgnorePointer(child: portrait(id)),
-                  const Positioned(
+                  if (enabled('avatar')) const Positioned(
                       bottom: 0,
                       right: 0,
                       child: Icon(Icons.camera_alt, size: pad))
                 ])),
             title: personName(id, name),
-            onTap: edit,
-            subtitle: Text('ID $id  ·  编辑资料', style: sub),
+            onTap: enabled('profile') ? edit : null,
+            subtitle: Text(enabled('profile') ? 'ID $id  ·  编辑资料' : 'ID $id', style: sub),
             trailing: TextButton(
                 onPressed: () async {
                   final n = await showModalBottomSheet<int>(
@@ -1013,7 +1178,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                               child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                ListTile(leading:const Icon(Icons.sms_outlined),title:const Text('手机号登录'),onTap:()=>Navigator.pop(c,0)),
+                                if (enabled('sms')) ListTile(leading:const Icon(Icons.sms_outlined),title:const Text('手机号登录'),onTap:()=>Navigator.pop(c,0)),
                                 for (int i = 1; i <= 2; i++)
                                   ListTile(
                                       title: Text(i == account
@@ -1081,7 +1246,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
           Row(children: [
             const Expanded(child: Text('每日签到', style: titleStyle)),
             FilledButton(
-                onPressed: data!['signed']
+                onPressed: !enabled('签到') || data!['signed']
                     ? null
                     : () => run(() async {
                           await action('签到');
@@ -1089,14 +1254,14 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                         }),
                 child: Text(data!['signed']
                     ? '已签到'
-                    : vip
-                        ? '签到 +20'
-                        : '签到 +10'))
+                    : !enabled('签到')
+                        ? '暂停签到'
+                        : '签到 +$signReward'))
           ]),
           const SizedBox(height: gap),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             for (int i = 0; i < 7; i++)
-              Column(children: [
+              Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Column(children: [
                 Container(
                     padding: const EdgeInsets.all(smallGap),
                     decoration: BoxDecoration(
@@ -1105,12 +1270,10 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                     child: Text(
                         data!['week'][i]
                             ? ' ✓ '
-                            : vip
-                                ? '+20'
-                                : '+10',
+                            : enabled('签到') ? '+$signReward' : '—',
                         style: micro.copyWith(color: bg))),
                 Text('周${'一二三四五六日'[i]}', style: sub)
-              ])
+              ])))
           ])
         ])),
         Row(children: [
@@ -1143,12 +1306,18 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
         ListTile(leading:const Icon(Icons.people_alt_outlined,color:accent),title:const Text('交友与服务'),
           subtitle:const Text('好友 · 访客 · 邀请 · 认证 · 客服',style:sub),
           trailing:const Icon(Icons.chevron_right),onTap:hubMenu),
-        SwitchListTile(
+        ListTile(leading: const Icon(Icons.privacy_tip_outlined, color: accent),
+            title: const Text('隐私与账号'), trailing: const Icon(Icons.chevron_right),
+            onTap: privacy),
+        if (enabled('push') || live.enabled) SwitchListTile(
             title: const Text('离线通知'),
-            subtitle: const Text('由本机 ntfy 接收，切换账号后需重新开启', style: sub),
+            subtitle: Text(enabled('push') ? '由本机 ntfy 接收，切换账号后需重新开启' : '离线通知已暂停，可取消订阅', style: sub),
             value: live.enabled,
             onChanged: (v) => run(() => live.notifications(v))),
-        const ListTile(title: Text('金币明细', style: titleStyle)),
+        ListTile(title: const Text('金币明细', style: titleStyle),
+            trailing: enabled('ledger') ? TextButton(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => _RecordsPage(this))),
+              child: const Text('完整账单')) : null),
         if (data!['ledger'].isEmpty) const Text('暂无收支记录', style: sub),
         for (final l in data!['ledger'])
           ListTile(
@@ -1158,12 +1327,17 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       ]);
   @override
   Widget build(BuildContext context) {
+    if (admissionStatus != null) return admissionPage();
     if (data == null) {
       return Scaffold(
           body: Center(
               child: error.isEmpty
                   ? const CircularProgressIndicator()
                   : FilledButton(onPressed: () {if(account==0)account=1;start();}, child: Text(error))));
+    }
+    if (splash != null) {
+      return Scaffold(body: SafeArea(child: _AdView(
+          ad: splash!, onOpen: openAd, feed: enabled('feed'))));
     }
     return Scaffold(
         appBar: page == 3 || page == 0
@@ -1173,7 +1347,11 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                 title: Text(page == 2 && !live.online ? '消息 · 重连中' : tabs[page],
                     style: heading),
                 actions: [
-                    if (page == 2)
+                    if (page == 1 ? enabled('feed') && enabled('postSearch') : enabled('sessionSearch')) IconButton(
+                        tooltip: page == 1 ? '搜索动态' : '搜索会话',
+                        onPressed: findPeople,
+                        icon: const Icon(Icons.search)),
+                    if (page == 2 && enabled('callHistory'))
                       IconButton(
                           onPressed: () => run(live.history),
                           icon: const Icon(Icons.history),
@@ -1183,7 +1361,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                         icon: const Icon(Icons.refresh),
                         tooltip: '刷新')
                   ]),
-        floatingActionButton: page == 1
+        floatingActionButton: page == 1 && enabled('feed') && enabled('publish')
             ? FloatingActionButton(
                 onPressed: compose, child: const Icon(Icons.edit))
             : null,
@@ -1226,8 +1404,9 @@ class _Conversation extends StatefulWidget {
 }
 
 class _ConversationState extends State<_Conversation> {
-  final input = TextEditingController();
+  late final TextEditingController input;
   List? messages;
+  String sendError = '';
   bool refreshAgain = false;
   bool failed = false, sending = false, reading = false;
   int get peer => widget.user['uid'];
@@ -1236,6 +1415,19 @@ class _ConversationState extends State<_Conversation> {
   void initState() {
     super.initState();
     refresh();
+    input = TextEditingController(text: owner.drafts[peer]?.text);
+    input.addListener(() {
+      if (owner.drafts[peer]?.text == input.text) return;
+      if (sendError.isNotEmpty) setState(() => sendError = '');
+      if (input.text.trim().isEmpty) {
+        owner.drafts.remove(peer);
+      } else {
+        owner.drafts[peer] = (
+          text: input.text,
+          requestId: DateTime.now().microsecondsSinceEpoch.toString(),
+        );
+      }
+    });
     owner.live.thread = this;
   }
 
@@ -1271,7 +1463,7 @@ class _ConversationState extends State<_Conversation> {
           failed = false;
         });
         final unread=messages!.where((m)=>m['sender']==peer&&m['seen']==0);
-        if(unread.isNotEmpty && ModalRoute.of(context)?.isCurrent==true && WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){
+        if(owner.enabled('receipt') && unread.isNotEmpty && ModalRoute.of(context)?.isCurrent==true && WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){
           await api.post('/local/hub/message',data:{'message':unread.first['id'],'op':'read'});
         }
       }
@@ -1287,16 +1479,25 @@ class _ConversationState extends State<_Conversation> {
   }
 
   Future<void> send() async {
-    final value = input.text.trim();
-    if (sending || value.isEmpty) return;
+    final draft = owner.drafts[peer];
+    if (sending || draft == null) return;
+    final value = draft.text.trim();
     if(value.length>500){owner.toast('消息太长');return;}
-    setState(() => sending = true);
+    setState(() {
+      sending = true;
+      sendError = '';
+    });
     final ok = await owner.run(() async {
-      await owner.action('聊天', peer: peer, value: value);
-      await refresh();
+      await owner.action('聊天', peer: peer, value: value, requestId: draft.requestId);
+      if (owner.drafts[peer] == draft) owner.drafts.remove(peer);
+      if (mounted) await refresh();
+    }, onFailure: (message) {
+      if (mounted && owner.drafts[peer] == draft) {
+        setState(() => sendError = message == '请求失败，请刷新后重试' ? '发送失败' : message);
+      }
     });
     if (!mounted) return;
-    if (ok) input.clear();
+    if (ok && input.text == draft.text) input.clear();
     setState(() => sending = false);
   }
 
@@ -1315,10 +1516,19 @@ class _ConversationState extends State<_Conversation> {
     }
   }
 
+  String? query;
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-      appBar:
-          AppBar(title: owner.personName(peer, widget.user['name']), actions: [
+  Widget build(BuildContext context) {
+    final visible = searchChat(messages ?? const [], query ?? '');
+    return Scaffold(
+      appBar: query != null
+          ? chatSearchBar((value) => setState(() => query = value))
+          : AppBar(title: owner.personName(peer, widget.user['name']), actions: [
+        if (owner.enabled('chatSearch')) IconButton(
+            tooltip: '搜索聊天记录',
+            onPressed: () => setState(() => query = ''),
+            icon: const Icon(Icons.search)),
         IconButton(
             tooltip: '语音通话',
             onPressed: owner.hub['features'].contains('voice')?() => owner.live.start(peer, 'voice'):null,
@@ -1330,6 +1540,12 @@ class _ConversationState extends State<_Conversation> {
       ]),
       body: SafeArea(
           child: Column(children: [
+        if (messages != null && messages!.length == 100 && owner.enabled('history'))
+          TextButton(onPressed: () {
+            final before = messages!.last['id'] as int;
+            Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                _RecordsPage(owner, peer: peer, before: before)));
+          }, child: const Text('查看更早的消息')),
         if (failed)
           TextButton(onPressed: refresh, child: const Text('消息加载失败，点击重试')),
         Expanded(
@@ -1338,30 +1554,42 @@ class _ConversationState extends State<_Conversation> {
                     child: failed
                         ? const SizedBox()
                         : const CircularProgressIndicator())
-                : messages!.isEmpty
-                    ? const Center(child: Text('发送第一条消息吧', style: sub))
+                : visible.isEmpty
+                    ? Center(child: Text(messages!.isEmpty
+                        ? '发送第一条消息吧' : '没有匹配的文字消息', style: sub))
                     : ListView.builder(
                         reverse: true,
                         padding: const EdgeInsets.all(pad),
-                        itemCount: messages!.length,
+                        itemCount: visible.length,
                         itemBuilder: (c, i) {
-                          final m = messages![i];
+                          final m = visible[i];
                           final mine = m['sender'] == owner.id;
                           return GestureDetector(
                             onLongPress:()async{
                               final op=await showModalBottomSheet<String>(context:c,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-                                if(mine&&m['cost']==0&&m['recalled']==0)ListTile(title:const Text('撤回消息'),onTap:()=>Navigator.pop(sheet,'recall')),
+                                if (owner.enabled('copyText') && isChatText(m))
+                                  ListTile(title: const Text('复制文字'), onTap: () => Navigator.pop(sheet, 'copy')),
+                                if(owner.enabled('recall')&&mine&&m['cost']==0&&m['recalled']==0)ListTile(title:const Text('撤回消息'),onTap:()=>Navigator.pop(sheet,'recall')),
                                 ListTile(title:const Text('仅从我的聊天中删除'),onTap:()=>Navigator.pop(sheet,'hide'))
                               ])));
                               if(op==null||!mounted)return;
+                              if (op == 'copy') {
+                                final current = messages!.where((item) => item['id'] == m['id']);
+                                if (current.isEmpty || !isChatText(current.first)) {
+                                  owner.toast('消息已不可用');
+                                  return;
+                                }
+                                owner.toast(await copyChatText(current.first['body']));
+                                return;
+                              }
                               await owner.run(()async{
                                 await api.post('/local/hub/message',data:{'message':m['id'],'op':op});
                                 await refresh();
                               });
                             },
                             child:Column(children: [
-                            if (i == messages!.length - 1 ||
-                                messages![i + 1]['stamp'] != m['stamp'])
+                            if (i == visible.length - 1 ||
+                                visible[i + 1]['stamp'] != m['stamp'])
                               Padding(
                                   padding: const EdgeInsets.all(gap),
                                   child: Text(m['stamp'], style: micro)),
@@ -1417,19 +1645,21 @@ class _ConversationState extends State<_Conversation> {
                                                               ? bg
                                                               : Colors.white))))
                                 ]),
-                            if(mine&&m['recalled']==0)Align(alignment:Alignment.centerRight,child:Text(m['seen']==1?'已读':'未读',style:micro))
+                            if(owner.enabled('receipt')&&mine&&m['recalled']==0)Align(alignment:Alignment.centerRight,child:Text(m['seen']==1?'已读':'未读',style:micro))
                           ]));
                         })),
+        if (owner.enabled('textChat') && sendError.isNotEmpty)
+          TextButton(onPressed: sending ? null : send, child: Text('$sendError · 点击重试')),
         Row(children: [
           IconButton(
               onPressed: sending ? null : gifts,
               icon: const Icon(Icons.card_giftcard, color: accent),
               tooltip: '礼物'),
-          IconButton(
+          if (owner.enabled('chatImage')) IconButton(
               onPressed: sending ? null : image,
               icon: const Icon(Icons.photo_outlined),
               tooltip: '发送图片'),
-          IconButton(tooltip:'表情',icon:const Icon(Icons.emoji_emotions_outlined),
+          if (owner.enabled('textChat') && owner.enabled('emoji')) IconButton(tooltip:'表情',icon:const Icon(Icons.emoji_emotions_outlined),
             onPressed:sending?null:()async{
               final emoji=await showModalBottomSheet<String>(context:context,builder:(c)=>SafeArea(child:Padding(padding:const EdgeInsets.all(pad),child:Wrap(children:[
                 for(final e in ['😊','😂','🥰','😍','🙂','🥺','🤗','🤔','🙌','👍','👏','💗','🌹','✨','🎉','☕'])
@@ -1442,15 +1672,16 @@ class _ConversationState extends State<_Conversation> {
           Expanded(
               child: TextField(
                   controller: input,
-                  enabled: !sending,
+                  enabled: !sending && owner.enabled('textChat'),
                   maxLength: 500,
                   decoration:
-                      const InputDecoration(hintText: '说点什么…', counterText: ''),
+                      InputDecoration(hintText: owner.enabled('textChat') ? '说点什么…' : '文字聊天已暂停', counterText: ''),
                   onSubmitted: (_) => send())),
-          IconButton(
+          if (owner.enabled('textChat')) IconButton(
               onPressed: sending ? null : () => send(),
               icon: const Icon(Icons.send, color: accent),
               tooltip: '发送')
         ])
       ])));
+  }
 }

@@ -18,7 +18,7 @@ import javax.imageio.ImageIO
 @RestController
 @Profile("local")
 @RequestMapping("/local/media")
-class LocalMedia(private val hub:LocalHub, private val push: LocalPush, private val publisher: org.springframework.context.ApplicationEventPublisher, private val db: JdbcTemplate, private val activities: ActivityMapper) {
+class LocalMedia(private val hub:LocalHub, private val push: LocalPush, private val db: JdbcTemplate, private val activities: ActivityMapper) {
     private fun invalid(): Nothing = throw ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择 5 MB 内的有效 JPEG 或 PNG 图片")
     private fun jpeg(file: MultipartFile): ByteArray {
         if (file.isEmpty || file.size > 5 * 1024 * 1024) invalid()
@@ -53,7 +53,18 @@ class LocalMedia(private val hub:LocalHub, private val push: LocalPush, private 
         if (target !in listOf("avatar","post","chat") || text.length > 255 ||
             (target == "chat" && (peer == id || db.queryForList("SELECT user_id FROM oc_user WHERE user_id=?",peer).isEmpty())))
             throw ResponseStatusException(HttpStatus.BAD_REQUEST,"图片用途或收件人错误")
-        if(target=="chat") hub.allowed(id,peer)
+        when (target) {
+            "avatar" -> hub.requireEnabled("avatar")
+            "post" -> {
+                hub.requireEnabled("feed")
+                hub.requireEnabled("publish")
+                hub.requireEnabled("postImage")
+            }
+            "chat" -> {
+                hub.requireEnabled("chatImage")
+                hub.allowed(id,peer)
+            }
+        }
         val bytes = jpeg(file)
         val ref = when(target) {
             "avatar" -> {
@@ -72,8 +83,7 @@ class LocalMedia(private val hub:LocalHub, private val push: LocalPush, private 
         }
         db.update("INSERT INTO local_media(media_id,owner_id,target,peer,ref_id,photo) VALUES (?,?,?,?,?,?)",key,id,target,peer,ref,bytes)
         if (target=="chat" && ref!=null) {
-            push.enqueue(peer,"message",ref.toString())
-            publisher.publishEvent(MessageCommitted(id,peer,ref))
+            push.message(id,peer,ref)
         }
         return mapOf("media" to key)
     }
@@ -82,6 +92,7 @@ class LocalMedia(private val hub:LocalHub, private val push: LocalPush, private 
     fun get(@PathVariable key: String): ByteArray {
         val id = JWTUtil.getSecurityUser()?.user?.userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
         return db.queryForList("""SELECT photo FROM local_media WHERE media_id=? AND photo IS NOT NULL
+            AND (target NOT IN ('splash','banner') OR EXISTS(SELECT 1 FROM local_feature WHERE feature=local_media.target AND enabled=1))
             AND (target<>'post' OR EXISTS(SELECT 1 FROM oc_activity WHERE activity_id=ref_id AND is_hidden=0))
             AND (target<>'chat' OR ((owner_id=? OR peer=?) AND NOT EXISTS(SELECT 1 FROM local_recalled WHERE message=ref_id)))""",ByteArray::class.java,key,id,id).firstOrNull()
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)

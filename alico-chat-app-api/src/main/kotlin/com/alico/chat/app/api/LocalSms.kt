@@ -25,7 +25,7 @@ import javax.servlet.http.HttpServletRequest
 @Profile("local")
 @RestController
 @RequestMapping("/local/sms")
-class LocalSms(private val env:Environment, private val redis:StringRedisTemplate,
+class LocalSms(private val hub:LocalHub, private val env:Environment, private val redis:StringRedisTemplate,
                private val db:JdbcTemplate, private val users:UserMapper, private val tx:TransactionTemplate) {
     private val random=SecureRandom()
     private fun fail(msg:String,status:HttpStatus=HttpStatus.BAD_REQUEST):Nothing=throw ResponseStatusException(status,msg)
@@ -50,6 +50,7 @@ class LocalSms(private val env:Environment, private val redis:StringRedisTemplat
     }
     @PostMapping("/send")
     fun send(@RequestParam phone:String,request:HttpServletRequest):Map<String,Int> {
+        hub.requireEnabled("sms")
         val key=phoneKey(phone)
         if(env.getProperty("SMS_ENABLED")!="true") fail("短信发送未开启",HttpStatus.SERVICE_UNAVAILABLE)
         val sign=config("SIGN_NAME")
@@ -77,6 +78,7 @@ class LocalSms(private val env:Environment, private val redis:StringRedisTemplat
 
     @PostMapping("/login")
     fun login(@RequestParam phone:String,@RequestParam code:String):Map<String,Any> {
+        hub.requireEnabled("sms")
         val key=phoneKey(phone)
         if(!code.matches(Regex("[0-9]{6}"))) fail("请输入6位验证码")
         limit("attempt:$key",5,300)
