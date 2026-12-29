@@ -3,7 +3,7 @@
 基于 [AlicoChat](https://github.com/ven-coder/alico-chat) 二次开发，保留原项目与 SmartAdmin 的 MIT 许可证。
 
 - alico-chat-flutter 包含 Android 本地入口 lib/local.dart、动态、私聊、礼物、会员、模拟充值和 WebRTC 音视频。
-- alico-chat-app-api 包含 Kotlin 服务端及 MySQL 脚本。空测试库依次导入 alico_chat.sql、local-social.sql、local-shop.sql、local-live.sql、local-recharge.sql、local-hub.sql、local-features.sql、local-service-features.sql、local-account-chat.sql、local-economy.sql、local-controls.sql、local-ads.sql、local-sms.sql。基础脚本会重建表，禁止在已有业务库执行。
+- alico-chat-app-api 包含 Kotlin 服务端及 MySQL 脚本。空测试库依次导入 alico_chat.sql、local-social.sql、local-shop.sql、local-live.sql、local-recharge.sql、local-hub.sql、local-features.sql、local-service-features.sql、local-account-chat.sql、local-economy.sql、local-controls.sql、local-ads.sql、local-ad-plans.sql、local-sms.sql。基础脚本会重建表，禁止在已有业务库执行。
 - alico-chat-admin 包含 Java 管理服务与 Vue 3 前端。管理库单独初始化。示例员工、登录日志、账号和个人数据已排除，管理员需自行初始化。
 
 ## 公开版本配置

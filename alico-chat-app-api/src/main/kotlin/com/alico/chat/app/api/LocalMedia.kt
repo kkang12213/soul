@@ -92,9 +92,14 @@ class LocalMedia(private val hub:LocalHub, private val push: LocalPush, private 
     fun get(@PathVariable key: String): ByteArray {
         val id = JWTUtil.getSecurityUser()?.user?.userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
         return db.queryForList("""SELECT photo FROM local_media WHERE media_id=? AND photo IS NOT NULL
-            AND (target NOT IN ('splash','banner') OR EXISTS(SELECT 1 FROM local_feature WHERE feature=local_media.target AND enabled=1))
+            AND (target NOT IN ('splash','banner') OR EXISTS(SELECT 1 FROM local_feature f
+                JOIN local_ad_plan p ON p.slot=f.feature AND p.pos=local_media.ref_id
+                JOIN oc_user u ON u.user_id=?
+                WHERE f.feature=local_media.target AND f.enabled=1 AND p.active=1 AND p.starts<=UNIX_TIMESTAMP()
+                AND (p.ends=0 OR p.ends>UNIX_TIMESTAMP())
+                AND (p.vip_free=0 OR IFNULL(u.vip,0)<>1 OR IFNULL(u.vip_expire_time,0)<=UNIX_TIMESTAMP())))
             AND (target<>'post' OR EXISTS(SELECT 1 FROM oc_activity WHERE activity_id=ref_id AND is_hidden=0))
-            AND (target<>'chat' OR ((owner_id=? OR peer=?) AND NOT EXISTS(SELECT 1 FROM local_recalled WHERE message=ref_id)))""",ByteArray::class.java,key,id,id).firstOrNull()
+            AND (target<>'chat' OR ((owner_id=? OR peer=?) AND NOT EXISTS(SELECT 1 FROM local_recalled WHERE message=ref_id)))""",ByteArray::class.java,key,id,id,id).firstOrNull()
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
     }
 }

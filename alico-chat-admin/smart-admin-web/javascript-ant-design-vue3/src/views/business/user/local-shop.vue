@@ -172,11 +172,20 @@
           </a-table>
         </a-tab-pane>
         <a-tab-pane key="ads" tab="广告管理">
-          <a-alert message="开屏建议竖图，横幅建议宽图。上传 JPEG 或 PNG，最大 5 MB。每个广告位单独保存，开启后替换素材会直接生效。"/>
-          <a-card v-for="ad in data.ads" :key="ad.slot" :title="ad.label">
+          <a-alert message="各计划独立保存，广告位开关即时生效。时间按浏览器本地时区选择，日限按北京时间每天每账号每计划计算，0 不限。权重越大越容易被选中。"/>
+          <a-space wrap>
+            <a-button @click="addPlan('splash')">新增开屏</a-button>
+            <a-button @click="addPlan('banner')">新增横幅</a-button>
+            <a-button @click="refreshReport">刷新统计</a-button>
+          </a-space>
+          <a-card v-for="ad in data.ads" :key="ad.slot+ad.pos" :title="ad.label+' · 计划 '+ad.pos">
             <template #extra>
-              <a-switch :checked="ad.enabled===1" :disabled="!ad.media || ad.saving" checked-children="投放中" un-checked-children="已关闭" @change="v=>toggleAd(ad,v)"/>
+              <a-space>
+                <a-tag>{{ad.phase}}</a-tag>
+                <a-switch v-if="ad.pos===1" :checked="ad.enabled===1" :disabled="ad.saving" checked-children="广告位开" un-checked-children="广告位关" @change="v=>toggleAd(ad,v)"/>
+              </a-space>
             </template>
+            <a-space direction="vertical">
             <a-space wrap>
               <a-upload accept="image/jpeg,image/png" :show-upload-list="false" :before-upload="file=>chooseAd(ad,file)">
                 <a-button>{{ad.file?.name || '选择图片'}}</a-button>
@@ -184,10 +193,23 @@
               <a-button v-if="ad.media" @click="preview(ad.media)">预览已保存图片</a-button>
               <a-input v-model:value="ad.caption" :maxlength="40" placeholder="广告标题（选填）"/>
               <a-select v-model:value="ad.destination" :options="destinations"/>
-              <template v-if="ad.slot==='splash'">
-                开屏秒数 <a-input-number v-model:value="ad.seconds" :min="1" :max="10" :precision="0"/>
-              </template>
+            </a-space>
+            <a-space wrap>
+              <span>上线 <a-date-picker v-model:value="ad.startDate" show-time value-format="X" placeholder="立即"/></span>
+              <span>下线 <a-date-picker v-model:value="ad.endDate" show-time value-format="X" placeholder="不限"/></span>
+            </a-space>
+            <a-space wrap>
+              <span>{{ad.slot==='splash'?'开屏秒数':'横幅轮播秒数'}} <a-input-number v-model:value="ad.seconds" :min="1" :max="ad.slot==='splash'?10:120" :precision="0"/></span>
+              <span>权重 <a-input-number v-model:value="ad.weight" :min="1" :max="10000" :precision="0"/></span>
+              <span>每日上限 <a-input-number v-model:value="ad.dailyCap" :min="0" :max="10000" :precision="0"/></span>
+            </a-space>
+            <a-space wrap>
+              <span>计划启用 <a-switch :checked="ad.active===1" @change="v=>ad.active=v?1:0"/></span>
+              <span>VIP 免广告 <a-switch :checked="ad.vipFree===1" @change="v=>ad.vipFree=v?1:0"/></span>
+              <span>曝光点击统计 <a-switch :checked="ad.tracking===1" @change="v=>ad.tracking=v?1:0"/></span>
               <a-button type="primary" :loading="ad.saving" @click="saveAd(ad)">保存广告</a-button>
+            </a-space>
+            <a-typography-text>今日曝光 {{ad.todayViews}} · 今日点击 {{ad.todayClicks}} · 累计曝光 {{ad.impressions}} · 累计点击 {{ad.clicks}} · 点击率 {{ad.impressions ? (100*ad.clicks/ad.impressions).toFixed(2)+'%' : '—'}}</a-typography-text>
             </a-space>
             <div v-if="photos[ad.media]"><a-image :src="photos[ad.media]" :width="180"/></div>
           </a-card>
@@ -236,18 +258,38 @@ function chooseAd(ad,file) {
   } else ad.file=file;
   return false;
 }
+function addPlan(slot) {
+  const plans=data.value.ads.filter(a=>a.slot===slot);
+  data.value.ads.push({slot,pos:Math.max(...plans.map(a=>a.pos))+1,revision:-1,label:plans[0].label,phase:'未保存',
+    caption:'',destination:'none',seconds:3,weight:1,dailyCap:0,active:0,vipFree:0,tracking:1,
+    impressions:0,clicks:0,todayViews:0,todayClicks:0});
+}
+async function refreshReport() {
+  const {data:summary}=await getRequest('/localShop/summary');
+  for(const ad of data.value.ads) {
+    const current=summary.ads.find(a=>a.slot===ad.slot && a.pos===ad.pos);
+    if(current && ad.revision>=0) {
+      for(const key of ['phase','enabled','todayViews','todayClicks','impressions','clicks']) ad[key]=current[key];
+    }
+  }
+}
 async function saveAd(ad) {
   if(!ad.media && !ad.file) return message.error('请先选择图片');
-  if(!ad.seconds) return message.error('请填写开屏时长');
+  if(!ad.seconds || !ad.weight || ad.dailyCap==null) return message.error('请填写时长、权重和每日上限');
+  if(ad.endDate && Number(ad.endDate)<=Number(ad.startDate||0)) return message.error('下线时间必须晚于上线时间');
   const form=new FormData();
-  for(const key of ['slot','caption','destination','seconds']) form.append(key,ad[key]);
+  form.append('starts',ad.startDate||0);
+  form.append('ends',ad.endDate||0);
+  for(const key of ['slot','pos','revision','caption','destination','seconds','active','weight','dailyCap','vipFree','tracking']) form.append(key,ad[key]);
   if(ad.file) form.append('file',ad.file);
   ad.saving=true;
   try {
     const res=await postRequest('/localShop/ad',form);
     if(ad.file) ad.media=res.data;
     ad.file=null;
+    ad.revision++;
     message.success('广告已保存');
+    await refreshReport();
   } finally {ad.saving=false;}
 }
 async function toggleAd(ad,on) {
@@ -256,6 +298,7 @@ async function toggleAd(ad,on) {
     await postRequest('/localShop/change',{feature:ad.slot,enabled:on?1:0});
     ad.enabled=on?1:0;
     data.value.features.find(f=>f.feature===ad.slot).enabled=ad.enabled;
+    await refreshReport();
   } finally {ad.saving=false;}
 }
 const featureQuery=ref('');
@@ -281,7 +324,10 @@ async function load() {
   try {
     const res=await getRequest('/localShop/summary');
     data.value=res.data;
-    data.value.ads.forEach(ad=>ad.seconds=Number(ad.seconds));
+    data.value.ads.forEach(ad=>{
+      ad.startDate=ad.starts?String(ad.starts):undefined;
+      ad.endDate=ad.ends?String(ad.ends):undefined;
+    });
     data.value.rules.forEach(r=>r.draft=Number(r.amount));
     photos.value={};
     data.value.members.forEach(m=>m.date=m.expiry?String(m.expiry):undefined);

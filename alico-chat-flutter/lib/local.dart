@@ -176,7 +176,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
         if (checkSplash) {
           checkSplash = false;
           splash = adFor('splash');
-        } else if (splash?['media'] != adFor('splash')?['media']) {
+        } else if (!enabled('splash')) {
           splash = null;
         }
         if (!enabled('userSearch')) search = '';
@@ -754,9 +754,9 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       list.sort((a, b) => a['uid'].compareTo(b['uid']));
     }
     return Column(children: [
-      if (!inbox && adFor('banner') != null)
-        _AdView(ad: adFor('banner')!, onOpen: openAd, feed: enabled('feed'),
-            key: ValueKey(adFor('banner')!['media'])),
+      if (!inbox && enabled('banner'))
+        _BannerRotation(key: ValueKey(id), initial: adFor('banner'),
+            onOpen: openAd, feed: enabled('feed')),
       if (!inbox)
         Row(children: [
           for (int i = 0; i < 2; i++)

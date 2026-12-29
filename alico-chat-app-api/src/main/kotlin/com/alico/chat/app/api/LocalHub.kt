@@ -12,7 +12,7 @@ import java.util.UUID
 @RestController
 @Profile("local")
 @RequestMapping("/local/hub")
-class LocalHub(private val db:JdbcTemplate,private val events:LocalEvents) {
+class LocalHub(private val ads:LocalAds,private val db:JdbcTemplate,private val events:LocalEvents) {
     private fun user() = JWTUtil.getSecurityUser()?.user?.userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
     private fun fail(msg:String):Nothing = throw ResponseStatusException(HttpStatus.BAD_REQUEST,msg)
     fun enabled(key:String) =
@@ -35,11 +35,7 @@ class LocalHub(private val db:JdbcTemplate,private val events:LocalEvents) {
                 WHERE (owner=? AND kind IN ('heart','block','pin','mute')) OR (peer=? AND kind IN ('visit','heart')) ORDER BY touched DESC""",id,id,id,id),
             "cases" to db.queryForList("SELECT id,kind,peer,state,reply,DATE_FORMAT(created,'%m-%d %H:%i') AS stamp FROM local_case WHERE owner=? ORDER BY id DESC LIMIT 50",id),
             "notices" to db.queryForList("SELECT id,body FROM local_notice WHERE active=1 AND EXISTS(SELECT 1 FROM local_feature WHERE feature='notices' AND enabled=1) ORDER BY id DESC LIMIT 10"),
-            "ads" to db.queryForList("""SELECT f.feature AS slot,c.title AS caption,c.remark AS destination,
-                CAST(c.value_format AS UNSIGNED) AS seconds,m.media_id AS media
-                FROM local_feature f JOIN oc_custom_config c ON c.`key`=CAST(CONCAT('local.ad.',f.feature) AS BINARY)
-                JOIN local_media m ON m.target=f.feature AND m.media_id=CAST(c.value AS BINARY) AND m.ref_id=1
-                WHERE f.enabled=1 AND f.feature IN ('splash','banner') AND m.photo IS NOT NULL"""),
+            "ads" to ads.select(id),
             "features" to db.queryForList("SELECT feature FROM local_feature WHERE enabled=1",String::class.java),
             "favorites" to db.queryForList("SELECT post FROM local_favorite WHERE owner=?",Int::class.java,id),
             "online" to if (enabled("online")) events.online() else emptyList())

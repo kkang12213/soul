@@ -1,5 +1,88 @@
 part of 'local.dart';
 
+class _BannerRotation extends StatefulWidget {
+  final RowData? initial;
+  final bool feed;
+  final ValueChanged<String> onOpen;
+  const _BannerRotation(
+      {super.key,
+      required this.initial,
+      required this.feed,
+      required this.onOpen});
+
+  @override
+  State<_BannerRotation> createState() => _BannerRotationState();
+}
+
+class _BannerRotationState extends State<_BannerRotation> {
+  late RowData? ad = widget.initial;
+  Timer? rotation;
+
+  @override
+  void initState() {
+    super.initState();
+    schedule();
+  }
+
+  @override
+  void didUpdateWidget(_BannerRotation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initial != widget.initial) {
+      ad = widget.initial;
+      schedule();
+    }
+  }
+
+  void schedule() {
+    rotation?.cancel();
+    final seconds = ad?['seconds'] as int? ?? 30;
+    rotation = Timer(Duration(seconds: seconds), next);
+  }
+
+  Future<void> next() async {
+    if (!mounted) return;
+    final before = ad;
+    if (_visible(context)) {
+      try {
+        final result = await api.get('/local/ads/banner');
+        if (!mounted || before != ad) return;
+        final row = result.data as RowData;
+        setState(() => ad = row.isEmpty ? null : row);
+      } on DioException {
+        if (!mounted || before != ad) return;
+        setState(() => ad = null);
+      }
+    }
+    schedule();
+  }
+
+  @override
+  void dispose() {
+    rotation?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ad == null
+      ? const SizedBox.shrink()
+      : _AdView(
+          key: ValueKey((ad!['media'], ad!['revision'])),
+          ad: ad!,
+          onOpen: widget.onOpen,
+          feed: widget.feed);
+}
+
+bool _visible(BuildContext context) {
+  if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+      ModalRoute.of(context)?.isCurrent != true) {
+    return false;
+  }
+  final box = context.findRenderObject() as RenderBox?;
+  if (box == null || !box.hasSize) return false;
+  final top = box.localToGlobal(Offset.zero).dy;
+  return top < MediaQuery.sizeOf(context).height && top + box.size.height >= 0;
+}
+
 class _AdView extends StatefulWidget {
   final RowData ad;
   final bool feed;
@@ -15,7 +98,44 @@ class _AdViewState extends State<_AdView> {
   bool get splash => widget.ad['slot'] == 'splash';
   late int remaining = (widget.ad['seconds'] as int).clamp(1, 10);
   final imageRequest = CancelToken();
-  Timer? timer;
+  Timer? timer, expiry;
+  String? ticket;
+  Future<bool>? exposure;
+
+  Future<bool> report(String kind) async {
+    try {
+      final response = await api.post('/local/ads/event', data: {
+        'ticket': ticket,
+        'kind': kind
+      }).timeout(const Duration(seconds: 2));
+      return response.data['applied'] == true;
+    } on DioException {
+      return false;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
+  void frameReady() {
+    if (!mounted || dismissed || ticket == null || exposure != null) return;
+    if (!_visible(context)) {
+      close();
+      return;
+    }
+    exposure = report('view');
+  }
+
+  void follow(String target) {
+    final view = exposure;
+    if (ticket != null && view == null) return;
+    if (view != null && widget.ad['tracking'] == 1) {
+      unawaited(view.then((ok) async {
+        if (ok) await report('click');
+      }));
+    }
+    close(target);
+  }
+
   bool dismissed = false;
   Uint8List? bytes;
 
@@ -35,7 +155,23 @@ class _AdViewState extends State<_AdView> {
       if (!mounted || dismissed) return;
       final image = response.data;
       if (image == null || image.isEmpty) return close();
-      setState(() => bytes = Uint8List.fromList(image));
+      if (widget.ad['revision'] != null) {
+        final result = await api
+            .post('/local/ads/reserve',
+                data: {
+                  'media': widget.ad['media'],
+                  'revision': widget.ad['revision']
+                },
+                cancelToken: imageRequest)
+            .timeout(const Duration(seconds: 2));
+        if (!mounted || dismissed) return;
+        if (result.data['allowed'] != true) return close();
+        ticket = result.data['ticket'] as String?;
+        final ttl = result.data['expiresIn'] as int;
+        if (ttl > 0) expiry = Timer(Duration(seconds: ttl), close);
+      }
+      setState(
+          () => bytes = image is Uint8List ? image : Uint8List.fromList(image));
       if (splash) {
         timer = Timer.periodic(const Duration(seconds: 1), (_) {
           if (remaining <= 1) return close();
@@ -52,6 +188,7 @@ class _AdViewState extends State<_AdView> {
   void close([String destination = 'none']) {
     if (!mounted || dismissed) return;
     if (bytes == null && !imageRequest.isCancelled) imageRequest.cancel();
+    expiry?.cancel();
     timer?.cancel();
     setState(() => dismissed = true);
     if (splash || destination != 'none') widget.onOpen(destination);
@@ -60,6 +197,7 @@ class _AdViewState extends State<_AdView> {
   @override
   void dispose() {
     if (bytes == null && !imageRequest.isCancelled) imageRequest.cancel();
+    expiry?.cancel();
     timer?.cancel();
     super.dispose();
   }
@@ -73,7 +211,12 @@ class _AdViewState extends State<_AdView> {
     final picture = bytes == null
         ? const SizedBox.shrink()
         : Image.memory(bytes!, fit: BoxFit.contain,
-            errorBuilder: (_, error, stack) {
+            frameBuilder: (context, child, frame, sync) {
+            if (frame != null && ticket != null && exposure == null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => frameReady());
+            }
+            return child;
+          }, errorBuilder: (_, error, stack) {
             WidgetsBinding.instance.addPostFrameCallback((_) => close());
             return const SizedBox.shrink();
           });
@@ -98,7 +241,8 @@ class _AdViewState extends State<_AdView> {
         else
           SizedBox(height: rowHeight, child: picture),
         if (clickable && bytes != null)
-          TextButton(onPressed: () => close(target), child: const Text('查看详情')),
+          TextButton(
+              onPressed: () => follow(target), child: const Text('查看详情')),
       ]),
     );
   }

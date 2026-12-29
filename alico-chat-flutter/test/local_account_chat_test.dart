@@ -8,9 +8,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  final imageBytes = base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOQs6n4DwADIAHS+lr7fQAAAABJRU5ErkJggg==');
   int? admission;
   String? slot;
   bool mediaTimeout = false;
+  bool planned = false;
+  bool tracked = true;
+  bool allow = true;
+  int expiry = 0;
+  final events = <String>[];
   CancelToken? mediaRequest;
   late List<String> flags;
   late List<Map<String, dynamic>> relations;
@@ -19,6 +26,7 @@ void main() {
   bool failed = false;
 
   Future<void> launch(WidgetTester t) async {
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     SharedPreferences.setMockInitialValues({});
     await HelperSp.init();
     t.view.physicalSize = const Size(390, 844);
@@ -28,8 +36,24 @@ void main() {
       if (o.path == '/local/media/ad-fixture') {
         mediaRequest = o.cancelToken;
         if (mediaTimeout) return;
-        h.resolve(Response<List<int>>(requestOptions: o, data: base64Decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')));
+        h.resolve(Response<List<int>>(requestOptions: o, data: imageBytes));
+        return;
+      }
+      if (o.path == '/local/ads/reserve') {
+        events.add('reserve');
+        h.resolve(Response(requestOptions:o, data:{'allowed':allow, if (tracked) 'ticket':'test', 'expiresIn':expiry}));
+        return;
+      }
+      if (o.path == '/local/ads/event') {
+        events.add(o.data['kind']);
+        h.resolve(Response(requestOptions:o, data:{'applied':true}));
+        return;
+      }
+      if (o.path == '/local/ads/banner') {
+        h.resolve(Response(requestOptions:o, data:<String,dynamic>{
+          'slot':'banner','caption':'下一条广告','media':'ad-fixture',
+          'seconds':3,'destination':'none','revision':2,'tracking':1
+        }));
         return;
       }
       final q = o.queryParameters;
@@ -86,7 +110,8 @@ void main() {
               'ads': [
                 if (slot != null)
                   {'slot': slot, 'caption': '活动测试', 'media': 'ad-fixture',
-                   'seconds': 3, 'destination': 'mine'}
+                   'seconds': 3, 'destination': 'mine',
+                   if (planned) 'revision': 1, 'tracking': tracked ? 1 : 0}
               ],
               'favorites': []
             },
@@ -156,6 +181,11 @@ void main() {
   setUp(() {
     slot = null;
     mediaTimeout = false;
+    planned = false;
+    tracked = true;
+    allow = true;
+    expiry = 0;
+    events.clear();
     mediaRequest = null;
     flags = ['pin', 'mute', 'signoff', 'history', 'ledger', 'visit'];
     relations = [];
@@ -316,6 +346,57 @@ void main() {
       await finish(t);
     });
   }
+
+  testWidgets('关闭统计且不限次时可以跳转且不上报', (t) async {
+    flags.add(slot = 'splash');
+    planned = true;
+    tracked = false;
+    await launch(t);
+    await tap(t, find.text('查看详情'));
+    expect(events, ['reserve']);
+    expect(find.text('每日签到'), findsOneWidget);
+    await finish(t);
+  });
+  testWidgets('日限拒绝后直接放行且不记曝光', (t) async {
+    flags.add(slot = 'splash');
+    planned = true;
+    allow = false;
+    await launch(t);
+    expect(find.text('首页'), findsOneWidget);
+    expect(events, ['reserve']);
+    await finish(t);
+  });
+  testWidgets('排期到期提前关闭开屏', (t) async {
+    flags.add(slot = 'splash');
+    planned = true;
+    expiry = 1;
+    await launch(t);
+    expect(find.text('活动测试'), findsOneWidget);
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(find.text('首页'), findsOneWidget);
+    await finish(t);
+  });
+  testWidgets('横幅按配置间隔重新选取计划', (t) async {
+    flags.add(slot = 'banner');
+    planned = true;
+    await launch(t);
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    expect(find.text('下一条广告'), findsOneWidget);
+    await finish(t);
+  });
+  testWidgets('仅在图片首帧显示后上报曝光与点击', (t) async {
+    flags.add(slot = 'splash');
+    planned = true;
+    await t.pumpWidget(const MaterialApp(home: SizedBox()));
+    await t.runAsync(() => precacheImage(MemoryImage(imageBytes), t.element(find.byType(Navigator))));
+    await launch(t);
+    expect(events, ['reserve','view']);
+    await tap(t, find.text('查看详情'));
+    expect(events, ['reserve','view','click']);
+    await finish(t);
+  });
 
   testWidgets('账单按收支过滤', (t) async {
     await launch(t);
