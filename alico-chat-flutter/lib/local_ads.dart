@@ -1,22 +1,49 @@
 part of 'local.dart';
 
-class _BannerRotation extends StatefulWidget {
+class _AdRotation extends StatefulWidget {
+  final String slot;
+  final VoidCallback? onDismiss;
   final RowData? initial;
   final bool feed;
   final ValueChanged<String> onOpen;
-  const _BannerRotation(
+  const _AdRotation(
       {super.key,
+      required this.slot,
+      this.onDismiss,
       required this.initial,
       required this.feed,
       required this.onOpen});
 
   @override
-  State<_BannerRotation> createState() => _BannerRotationState();
+  State<_AdRotation> createState() => _AdRotationState();
 }
 
-class _BannerRotationState extends State<_BannerRotation> {
+class _AdRotationState extends State<_AdRotation> {
   late RowData? ad = widget.initial;
   Timer? rotation;
+  ScrollPosition? scroll;
+  bool entered = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.slot != 'stream' || entered) return;
+    scroll?.removeListener(queuePositionCheck);
+    scroll = Scrollable.maybeOf(context)?.position;
+    scroll?.addListener(queuePositionCheck);
+    queuePositionCheck();
+  }
+
+  void queuePositionCheck() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => checkPosition());
+  }
+
+  void checkPosition() {
+    if (!mounted || entered || !_visible(context)) return;
+    scroll?.removeListener(queuePositionCheck);
+    setState(() => entered = true);
+    schedule();
+  }
 
   @override
   void initState() {
@@ -25,7 +52,7 @@ class _BannerRotationState extends State<_BannerRotation> {
   }
 
   @override
-  void didUpdateWidget(_BannerRotation oldWidget) {
+  void didUpdateWidget(_AdRotation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initial != widget.initial) {
       ad = widget.initial;
@@ -35,6 +62,7 @@ class _BannerRotationState extends State<_BannerRotation> {
 
   void schedule() {
     rotation?.cancel();
+    if (widget.slot == 'stream' && !entered) return;
     final seconds = ad?['seconds'] as int? ?? 30;
     rotation = Timer(Duration(seconds: seconds), next);
   }
@@ -44,7 +72,8 @@ class _BannerRotationState extends State<_BannerRotation> {
     final before = ad;
     if (_visible(context)) {
       try {
-        final result = await api.get('/local/ads/banner');
+        final result = await api
+            .get('/local/ads/banner', queryParameters: {'slot': widget.slot});
         if (!mounted || before != ad) return;
         final row = result.data as RowData;
         setState(() => ad = row.isEmpty ? null : row);
@@ -59,17 +88,22 @@ class _BannerRotationState extends State<_BannerRotation> {
   @override
   void dispose() {
     rotation?.cancel();
+    scroll?.removeListener(queuePositionCheck);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => ad == null
-      ? const SizedBox.shrink()
-      : _AdView(
-          key: ValueKey((ad!['media'], ad!['revision'])),
-          ad: ad!,
-          onOpen: widget.onOpen,
-          feed: widget.feed);
+  Widget build(BuildContext context) {
+    if (widget.slot == 'stream' && !entered) return const SizedBox.shrink();
+    return ad == null
+        ? const SizedBox.shrink()
+        : _AdView(
+            key: ValueKey((ad!['media'], ad!['revision'])),
+            ad: ad!,
+            onDismiss: widget.onDismiss,
+            onOpen: widget.onOpen,
+            feed: widget.feed);
+  }
 }
 
 bool _visible(BuildContext context) {
@@ -80,21 +114,33 @@ bool _visible(BuildContext context) {
   final box = context.findRenderObject() as RenderBox?;
   if (box == null || !box.hasSize) return false;
   final top = box.localToGlobal(Offset.zero).dy;
-  return top < MediaQuery.sizeOf(context).height && top + box.size.height >= 0;
+  final viewport =
+      Scrollable.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+  final start = viewport?.localToGlobal(Offset.zero).dy ?? 0;
+  final height = viewport?.size.height ?? MediaQuery.sizeOf(context).height;
+  return top < start + height && top + box.size.height >= start;
 }
 
 class _AdView extends StatefulWidget {
   final RowData ad;
+  final VoidCallback? onDismiss;
   final bool feed;
   final ValueChanged<String> onOpen;
   const _AdView(
-      {super.key, required this.ad, required this.onOpen, required this.feed});
+      {super.key,
+      this.onDismiss,
+      required this.ad,
+      required this.onOpen,
+      required this.feed});
 
   @override
   State<_AdView> createState() => _AdViewState();
 }
 
 class _AdViewState extends State<_AdView> {
+  bool get popup => widget.ad['slot'] == 'popup';
+  bool get floating => widget.ad['slot'] == 'floating';
+  bool get stream => widget.ad['slot'] == 'stream';
   bool get splash => widget.ad['slot'] == 'splash';
   late int remaining = (widget.ad['seconds'] as int).clamp(1, 10);
   final imageRequest = CancelToken();
@@ -172,7 +218,7 @@ class _AdViewState extends State<_AdView> {
       }
       setState(
           () => bytes = image is Uint8List ? image : Uint8List.fromList(image));
-      if (splash) {
+      if (splash || popup) {
         timer = Timer.periodic(const Duration(seconds: 1), (_) {
           if (remaining <= 1) return close();
           setState(() => remaining--);
@@ -191,7 +237,7 @@ class _AdViewState extends State<_AdView> {
     expiry?.cancel();
     timer?.cancel();
     setState(() => dismissed = true);
-    if (splash || destination != 'none') widget.onOpen(destination);
+    if (splash || popup || destination != 'none') widget.onOpen(destination);
   }
 
   @override
@@ -204,7 +250,9 @@ class _AdViewState extends State<_AdView> {
 
   @override
   Widget build(BuildContext context) {
-    if (dismissed || (!splash && bytes == null)) return const SizedBox.shrink();
+    if (dismissed || (!splash && !popup && bytes == null)) {
+      return const SizedBox.shrink();
+    }
     final target = widget.ad['destination'] as String;
     final clickable = target != 'none' && (target != 'feed' || widget.feed);
     final caption = widget.ad['caption'] as String;
@@ -220,11 +268,33 @@ class _AdViewState extends State<_AdView> {
             WidgetsBinding.instance.addPostFrameCallback((_) => close());
             return const SizedBox.shrink();
           });
-    return Padding(
-      padding: splash
+    if (floating) {
+      return Material(
+          color: panel,
+          borderRadius: BorderRadius.circular(radius),
+          child: Padding(
+              padding: const EdgeInsets.all(smallGap),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                InkWell(
+                    onTap: clickable ? () => follow(target) : null,
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Semantics(
+                          label: caption,
+                          child: SizedBox.square(
+                              dimension: avatarSize, child: picture)),
+                      Text(clickable ? '广告 · 详情' : '广告', style: micro),
+                    ])),
+                IconButton(
+                    tooltip: '关闭悬浮广告',
+                    onPressed: widget.onDismiss,
+                    icon: const Icon(Icons.close))
+              ])));
+    }
+    final content = Padding(
+      padding: splash || popup
           ? const EdgeInsets.all(pad)
           : const EdgeInsets.only(bottom: gap),
-      child: Column(children: [
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(children: [
           const Text('广告', style: sub),
           const SizedBox(width: gap),
@@ -233,17 +303,20 @@ class _AdViewState extends State<_AdView> {
                   style: titleStyle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis)),
+          if (popup) TextButton(onPressed: close, child: Text('关闭 $remaining')),
           if (splash)
             TextButton(onPressed: close, child: Text('跳过 $remaining')),
         ]),
         if (splash)
           Expanded(child: Center(child: picture))
         else
-          SizedBox(height: rowHeight, child: picture),
+          SizedBox(
+              height: popup || stream ? postSize : rowHeight, child: picture),
         if (clickable && bytes != null)
           TextButton(
               onPressed: () => follow(target), child: const Text('查看详情')),
       ]),
     );
+    return stream ? box(content) : content;
   }
 }

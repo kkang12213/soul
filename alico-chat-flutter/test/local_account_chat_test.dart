@@ -13,6 +13,7 @@ void main() {
   int? admission;
   String? slot;
   bool mediaTimeout = false;
+  int postCount = 0;
   bool planned = false;
   bool tracked = true;
   bool allow = true;
@@ -51,7 +52,7 @@ void main() {
       }
       if (o.path == '/local/ads/banner') {
         h.resolve(Response(requestOptions:o, data:<String,dynamic>{
-          'slot':'banner','caption':'下一条广告','media':'ad-fixture',
+          'slot':o.queryParameters['slot'],'caption':'下一条广告','media':'ad-fixture',
           'seconds':3,'destination':'none','revision':2,'tracking':1
         }));
         return;
@@ -131,7 +132,10 @@ void main() {
           },
         '/v2/blog' => {
             'code': 0,
-            'data': {'list': []}
+            'data': {'list': [
+              for (int i=1;i<=postCount;i++)
+                {'activityId':i,'userId':2,'nickname':'好友2','content':'动态内容$i','createAt':'12:00','liked':false}
+            ]}
           },
         '/local/thread' => [
             for (int n = before == null ? 101 : 1;
@@ -181,6 +185,7 @@ void main() {
   setUp(() {
     slot = null;
     mediaTimeout = false;
+    postCount = 0;
     planned = false;
     tracked = true;
     allow = true;
@@ -386,12 +391,101 @@ void main() {
     expect(find.text('下一条广告'), findsOneWidget);
     await finish(t);
   });
-  testWidgets('仅在图片首帧显示后上报曝光与点击', (t) async {
-    flags.add(slot = 'splash');
+  Future<void> launchPlan(WidgetTester t,String placement) async {
+    flags.add(slot = placement);
     planned = true;
     await t.pumpWidget(const MaterialApp(home: SizedBox()));
     await t.runAsync(() => precacheImage(MemoryImage(imageBytes), t.element(find.byType(Navigator))));
     await launch(t);
+  }
+
+  for (final placement in ['popup','floating','stream']) {
+    testWidgets('$placement 只统计可见首帧和详情点击', (t) async {
+      flags.add('feed');
+      postCount = 3;
+      await launchPlan(t,placement);
+      if (placement == 'stream') {
+        expect(events, isEmpty);
+        await tap(t,find.text('动态'));
+        expect(t.getTopLeft(find.text('活动测试')).dy, greaterThan(t.getTopLeft(find.text('动态内容2')).dy));
+        expect(t.getTopLeft(find.text('活动测试')).dy, lessThan(t.getTopLeft(find.text('动态内容3')).dy));
+      }
+      expect(events, ['reserve','view']);
+      await tap(t,placement=='floating'?find.textContaining('广告 · '):find.text('查看详情'));
+      expect(events, ['reserve','view','click']);
+      expect(find.text('每日签到'),findsOneWidget);
+      await finish(t);
+    });
+  }
+  testWidgets('信息流广告滚入视口才申请名额', (t) async {
+    flags.add('feed');
+    postCount = 8;
+    await launchPlan(t,'stream');
+    t.view.physicalSize = const Size(390, 420);
+    await t.pumpAndSettle();
+    await tap(t, find.text('动态'));
+    expect(events,isEmpty);
+    await t.drag(find.byType(ListView).first,const Offset(0,-300));
+    await t.pump();
+    await t.pump();
+    await t.pumpAndSettle();
+    expect(events,['reserve','view']);
+    await finish(t);
+  });
+  testWidgets('空动态不展示广告', (t) async {
+    flags.add('feed');
+    await launchPlan(t,'stream');
+    await tap(t,find.text('动态'));
+    expect(events,isEmpty);
+    expect(find.text('暂无动态'),findsOneWidget);
+    await finish(t);
+  });
+  for (final placement in ['popup','floating','stream']) {
+    testWidgets('$placement 达到日限不展示也不记曝光', (t) async {
+      flags.add('feed');
+      postCount = 1;
+      allow = false;
+      await launchPlan(t,placement);
+      if (placement == 'stream') {
+        await tap(t,find.text('动态'));
+        await t.pumpAndSettle();
+      }
+      expect(events,['reserve']);
+      expect(find.text('活动测试'),findsNothing);
+      expect(find.byTooltip('关闭悬浮广告'),findsNothing);
+      expect(find.byType(Dialog),findsNothing);
+      await finish(t);
+    });
+  }
+  testWidgets('弹窗关闭后切页不再弹出', (t) async {
+    await launchPlan(t,'popup');
+    await tap(t,find.textContaining('关闭 '));
+    await tap(t,find.text('消息'));
+    await tap(t,find.text('首页'));
+    expect(find.byType(Dialog),findsNothing);
+    expect(events,['reserve','view']);
+    await finish(t);
+  });
+  testWidgets('弹窗自动关闭', (t) async {
+    await launchPlan(t,'popup');
+    await t.pump(const Duration(seconds:3));
+    await t.pumpAndSettle();
+    expect(find.byType(Dialog),findsNothing);
+    expect(events,['reserve','view']);
+    await finish(t);
+  });
+  testWidgets('悬浮广告关闭后刷新不再出现', (t) async {
+    await launchPlan(t,'floating');
+    await tap(t,find.byTooltip('关闭悬浮广告'));
+    await tap(t,find.text('消息'));
+    await tap(t,find.text('首页'));
+    expect(find.byTooltip('关闭悬浮广告'),findsNothing);
+    expect(events,['reserve','view']);
+    await finish(t);
+  });
+
+  testWidgets('仅在图片首帧显示后上报曝光与点击', (t) async {
+    await launchPlan(t,'splash');
     expect(events, ['reserve','view']);
     await tap(t, find.text('查看详情'));
     expect(events, ['reserve','view','click']);

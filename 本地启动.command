@@ -31,9 +31,9 @@ if ! nc -z 127.0.0.1 14201; then
     echo '请按本地接口.md 完成 local-ads.sql 和 local-ad-plans.sql 初始化。' >&2
     exit 1
   fi
-  configured=$(mysql --defaults-file="$state/my.cnf" --default-character-set=utf8mb4 -N -B soul -e "SELECT COUNT(*) FROM local_feature WHERE feature IN ('heart','favorite','签到','购买','送礼','模拟认证','主播申请','公会入驻','红娘牵线','相亲预约','history','ledger','pin','mute','visit','signoff','adult','wechat','alipay','legacy','profile','avatar','follow','sms','online','feed','publish','postImage','likePost','comment','textChat','chatImage','recall','receipt','push','callHistory','match','randomMatch','newUsers','filters','city','hot','share','userSearch','postSearch','sessionSearch','chatSearch','copyText','emoji','notices','splash','banner')")
-  if [[ "$configured" != 52 ]]; then
-    echo '请先按本地接口.md 导入 local-service-features.sql 、local-account-chat.sql 、local-economy.sql 、local-controls.sql 和 local-ads.sql。' >&2
+  configured=$(mysql --defaults-file="$state/my.cnf" --default-character-set=utf8mb4 -N -B soul -e "SELECT COUNT(*) FROM local_feature WHERE feature IN ('heart','favorite','签到','购买','送礼','模拟认证','主播申请','公会入驻','红娘牵线','相亲预约','history','ledger','pin','mute','visit','signoff','adult','wechat','alipay','legacy','profile','avatar','follow','sms','online','feed','publish','postImage','likePost','comment','textChat','chatImage','recall','receipt','push','callHistory','match','randomMatch','newUsers','filters','city','hot','share','userSearch','postSearch','sessionSearch','chatSearch','copyText','emoji','notices','splash','banner','stream','popup','floating')")
+  if [[ "$configured" != 55 ]]; then
+    echo '请先按本地接口.md 导入 local-service-features.sql 、local-account-chat.sql 、local-economy.sql 、local-controls.sql 、local-ads.sql 和 local-ad-placements.sql。' >&2
     exit 1
   fi
   if [[ ! -f "$appJar" ]]; then

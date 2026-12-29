@@ -174,8 +174,7 @@
         <a-tab-pane key="ads" tab="广告管理">
           <a-alert message="各计划独立保存，广告位开关即时生效。时间按浏览器本地时区选择，日限按北京时间每天每账号每计划计算，0 不限。权重越大越容易被选中。"/>
           <a-space wrap>
-            <a-button @click="addPlan('splash')">新增开屏</a-button>
-            <a-button @click="addPlan('banner')">新增横幅</a-button>
+            <a-button v-for="(name,slot) in placements" :key="slot" @click="addPlan(slot)">新增{{name}}</a-button>
             <a-button @click="refreshReport">刷新统计</a-button>
           </a-space>
           <a-card v-for="ad in data.ads" :key="ad.slot+ad.pos" :title="ad.label+' · 计划 '+ad.pos">
@@ -199,7 +198,7 @@
               <span>下线 <a-date-picker v-model:value="ad.endDate" show-time value-format="X" placeholder="不限"/></span>
             </a-space>
             <a-space wrap>
-              <span>{{ad.slot==='splash'?'开屏秒数':'横幅轮播秒数'}} <a-input-number v-model:value="ad.seconds" :min="1" :max="ad.slot==='splash'?10:120" :precision="0"/></span>
+              <span>{{placements[ad.slot]}}{{timed(ad.slot)?'秒数':'轮播秒数'}} <a-input-number v-model:value="ad.seconds" :min="1" :max="timed(ad.slot)?10:120" :precision="0"/></span>
               <span>权重 <a-input-number v-model:value="ad.weight" :min="1" :max="10000" :precision="0"/></span>
               <span>每日上限 <a-input-number v-model:value="ad.dailyCap" :min="0" :max="10000" :precision="0"/></span>
             </a-space>
@@ -258,10 +257,12 @@ function chooseAd(ad,file) {
   } else ad.file=file;
   return false;
 }
+const placements={splash:'开屏',banner:'横幅',stream:'信息流',popup:'弹窗',floating:'悬浮'};
+const timed=slot=>slot==='splash' || slot==='popup';
 function addPlan(slot) {
   const plans=data.value.ads.filter(a=>a.slot===slot);
   data.value.ads.push({slot,pos:Math.max(...plans.map(a=>a.pos))+1,revision:-1,label:plans[0].label,phase:'未保存',
-    caption:'',destination:'none',seconds:3,weight:1,dailyCap:0,active:0,vipFree:0,tracking:1,
+    caption:'',destination:'none',seconds:plans[0].seconds,weight:1,dailyCap:0,active:0,vipFree:0,tracking:1,
     impressions:0,clicks:0,todayViews:0,todayClicks:0});
 }
 async function refreshReport() {

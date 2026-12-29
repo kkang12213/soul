@@ -91,7 +91,8 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   RowData? data;
   List posts = [];
   bool checkSplash = true;
-  RowData? splash;
+  RowData? splash, popup;
+  bool floatingClosed = false;
   RowData? adFor(String slot) {
     for (final ad in hub['ads'] ?? const []) {
       if (ad['slot']==slot && enabled(slot)) return ad;
@@ -102,6 +103,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
   void openAd(String destination) {
     setState(() {
       splash = null;
+      if (destination != 'none') popup = null;
       page = switch (destination) {
         'feed' when enabled('feed') => 1,
         'inbox' => 2,
@@ -176,9 +178,11 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
         if (checkSplash) {
           checkSplash = false;
           splash = adFor('splash');
+          popup = adFor('popup');
         } else if (!enabled('splash')) {
           splash = null;
         }
+        if (!enabled('popup')) popup = null;
         if (!enabled('userSearch')) search = '';
         if (!enabled('sessionSearch')) keywords[2] = '';
         if (!enabled('postSearch') || !enabled('feed')) keywords[1] = '';
@@ -754,8 +758,8 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       list.sort((a, b) => a['uid'].compareTo(b['uid']));
     }
     return Column(children: [
-      if (!inbox && enabled('banner'))
-        _BannerRotation(key: ValueKey(id), initial: adFor('banner'),
+      if (!inbox && popup == null && enabled('banner'))
+        _AdRotation(slot: 'banner', key: ValueKey(id), initial: adFor('banner'),
             onOpen: openAd, feed: enabled('feed')),
       if (!inbox)
         Row(children: [
@@ -972,7 +976,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
         if (keywords[1].isNotEmpty) keywordChip(1),
         if (visible.isEmpty)
           Text(keywords[1].isEmpty ? '暂无动态' : '没有匹配的动态'),
-        for (final p in visible)
+        for (final (index,p) in visible.indexed) ...[
           box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               portrait(p['userId']),
@@ -1039,7 +1043,12 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                         chat(users.firstWhere((u) => u['uid'] == p['userId'])),
                     child: const Text('私聊'))
             ])
-          ]))
+          ])),
+          if (index == min(1, visible.length - 1) && enabled('stream') &&
+              feedTab == '广场' && keywords[1].isEmpty)
+            _AdRotation(slot: 'stream', key: ValueKey(('stream',id)),
+                initial: adFor('stream'), onOpen: openAd, feed: true),
+        ]
       ]);
   }
   Future<void> recharge() async {
@@ -1339,7 +1348,7 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
       return Scaffold(body: SafeArea(child: _AdView(
           ad: splash!, onOpen: openAd, feed: enabled('feed'))));
     }
-    return Scaffold(
+    final home = Scaffold(
         appBar: page == 3 || page == 0
             ? null
             : AppBar(
@@ -1364,7 +1373,11 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
         floatingActionButton: page == 1 && enabled('feed') && enabled('publish')
             ? FloatingActionButton(
                 onPressed: compose, child: const Icon(Icons.edit))
-            : null,
+            : page == 0 && popup == null && !floatingClosed && enabled('floating')
+                ? _AdRotation(slot: 'floating', key: ValueKey(('floating',id)),
+                    initial: adFor('floating'), onOpen: openAd, feed: enabled('feed'),
+                    onDismiss: () => setState(() => floatingClosed = true))
+                : null,
         body: SafeArea(
             child: RefreshIndicator(
                 onRefresh: () => run(load),
@@ -1392,6 +1405,22 @@ class _SocialState extends State<Social> with WidgetsBindingObserver {
                     icon: Icon(symbols[i], color: i == page ? accent : muted),
                     label: tabs[i])
             ]));
+    if (popup == null) return home;
+    void dismissPopup() => setState(() => popup = null);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) { if (!popped) dismissPopup(); },
+      child: Stack(children: [
+        ExcludeSemantics(child: home),
+        ModalBarrier(color: callOverlay,
+            onDismiss: dismissPopup, semanticsLabel: '关闭弹窗广告'),
+        Dialog(backgroundColor: panel, child: SingleChildScrollView(
+            child: _AdView(ad: popup!, feed: enabled('feed'), onOpen: (target) {
+              dismissPopup();
+              if (target != 'none') openAd(target);
+            }))),
+      ]),
+    );
   }
 }
 

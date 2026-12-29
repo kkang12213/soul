@@ -23,6 +23,7 @@ import java.util.*;
 @ConditionalOnProperty(name = "local.shop.enabled", havingValue = "true")
 @RequestMapping("/localShop")
 public class LocalShopController {
+    private static final List<String> AD_SLOTS = Arrays.asList("splash","banner","stream","popup","floating");
     private final JdbcTemplate db;
 
     public LocalShopController(@Qualifier("masterDataSource") DataSource source) {
@@ -72,7 +73,7 @@ public class LocalShopController {
     @GetMapping("/photo/{id}")
     public ResponseDTO<String> photo(@PathVariable String id) {
         if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
-        List<byte[]> rows = db.queryForList("SELECT photo FROM local_media WHERE media_id=? AND target IN ('avatar','post','splash','banner') AND photo IS NOT NULL",byte[].class,id);
+        List<byte[]> rows = db.queryForList("SELECT photo FROM local_media WHERE media_id=? AND target IN ('avatar','post','splash','banner','stream','popup','floating') AND photo IS NOT NULL",byte[].class,id);
         if (rows.isEmpty()) return ResponseDTO.userErrorParam("图片不可用");
         return ResponseDTO.ok("data:image/jpeg;base64," + Base64.getEncoder().encodeToString(rows.get(0)));
     }
@@ -92,9 +93,9 @@ public class LocalShopController {
             @RequestParam(defaultValue="1") int tracking, @RequestParam(defaultValue="0") long starts,
             @RequestParam(defaultValue="0") long ends, @RequestParam(required=false) MultipartFile file) {
         if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
-        if (!Arrays.asList("splash","banner").contains(slot) || caption.length()>40 || pos<1 ||
+        if (!AD_SLOTS.contains(slot) || caption.length()>40 || pos<1 ||
             !Arrays.asList("none","feed","inbox","mine").contains(destination) ||
-            seconds<1 || seconds>("banner".equals(slot)?120:10) || weight<1 || weight>10000 ||
+            seconds<1 || seconds>(("splash".equals(slot) || "popup".equals(slot))?10:120) || weight<1 || weight>10000 ||
             dailyCap<0 || dailyCap>10000 || starts<0 || ends<0 || (ends!=0 && ends<=starts) ||
             starts>253402300799L || ends>253402300799L ||
             !Arrays.asList(0,1).containsAll(Arrays.asList(active,vipFree,tracking)))
@@ -185,7 +186,7 @@ public class LocalShopController {
             if(count==0) return ResponseDTO.userErrorParam("配置已变化，请刷新后再保存");
         } else if(form.feature!=null || form.postId!=null) {
             if(!Arrays.asList(0,1).contains(form.enabled)) return ResponseDTO.userErrorParam("状态无效");
-            if(form.enabled==1 && Arrays.asList("splash","banner").contains(form.feature) &&
+            if(form.enabled==1 && AD_SLOTS.contains(form.feature) &&
                     db.queryForList("SELECT media_id FROM local_media WHERE target=? AND photo IS NOT NULL",form.feature).isEmpty())
                 return ResponseDTO.userErrorParam("请先在广告管理上传素材");
             if(form.feature!=null) count=db.update("UPDATE local_feature SET enabled=? WHERE feature=?",form.enabled,form.feature);
