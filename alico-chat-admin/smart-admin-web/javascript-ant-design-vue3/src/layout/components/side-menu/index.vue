@@ -11,13 +11,12 @@
   <!--左侧菜单分为两部分：1、顶部logo区域，包含 logo和名称;2、下方菜单区域-->
 
   <!-- 1、顶部logo区域 -->
-  <div class="logo" @click="onGoHome" :style="sideMenuWidth" v-if="!collapsed">
-    <img class="logo-img" :src="logoImg" />
-    <div class="title title-light" v-if="sideMenuTheme === 'light'">{{ websiteName }}</div>
-    <div class="title title-dark" v-if="sideMenuTheme === 'dark'">{{ websiteName }}</div>
+  <div class="logo soul-brand" @click="onGoHome" :style="sideMenuWidth" v-if="!collapsed">
+    <span class="soul-mark">🪐</span>
+    <div class="title title-dark">Soul 管理后台</div>
   </div>
-  <div class="min-logo" @click="onGoHome" v-if="collapsed">
-    <img class="logo-img" :src="logoImg" />
+  <div class="min-logo soul-brand" @click="onGoHome" v-if="collapsed">
+    <span class="soul-mark">🪐</span>
   </div>
 
   <!-- 2、下方菜单区域： 这里使用一个递归菜单解决 -->
@@ -114,5 +113,23 @@
   }
   .menu {
     padding: 16px 0;
+  }
+</style>
+
+<style lang="less" scoped>
+  .soul-brand {
+    background: #14131a !important;
+  }
+  .soul-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    display: inline-grid;
+    place-items: center;
+    background: linear-gradient(135deg, #ff9aad, #a77bff);
+    font-size: 20px;
+  }
+  .title-dark {
+    color: #f4f2f8 !important;
   }
 </style>

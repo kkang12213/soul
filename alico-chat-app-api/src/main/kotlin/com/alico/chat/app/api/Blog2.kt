@@ -297,6 +297,7 @@ class Blog2 {
                 if (city.isNotEmpty() && city != "0") eq("position_city", city)
                 if (label.isNotEmpty() && label != "DEFAULT") eq("label_code", label)
                 orderByDesc("create_at")
+                if (localHub != null) orderByDesc("activity_id")
             }
         )
         return getBlogs(activities.records, page, limit)

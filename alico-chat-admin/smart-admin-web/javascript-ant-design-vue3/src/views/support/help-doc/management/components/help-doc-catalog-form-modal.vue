@@ -68,7 +68,7 @@
     parentId: [{ required: true, message: '上级目录不能为空' }],
     name: [
       { required: true, message: '目录名称不能为空' },
-      { max: 50, message: '目录名称不能大于20个字符', trigger: 'blur' },
+      { max: 50, message: '目录名称最多50个字符', trigger: 'blur' },
     ],
   };
   // 更新表单数据

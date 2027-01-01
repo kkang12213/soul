@@ -1,8 +1,8 @@
 <script setup>
 import {localMode,localAvatar} from './local-avatar';
 
-import {onBeforeMount, onBeforeUpdate, onMounted, ref} from "vue";
-import {onBeforeRouteUpdate, useRoute} from 'vue-router';
+import {onBeforeMount, onBeforeUpdate, onMounted, ref, watch} from "vue";
+import {useRoute} from 'vue-router';
 import {smartSentry} from "/@/lib/smart-sentry.js";
 import {getRequest, postRequest} from "/@/lib/axios.js";
 import {IMAGE_PLACEHOLDER} from "/@/constants/business/image-const.js";
@@ -53,7 +53,15 @@ const data = ref({
 
 
 onMounted(() => {
-  if (!localMode) initOSS()
+  getUser()
+})
+
+const loadFailed = ref(false)
+const detailPath = route.path
+watch(() => route.query.userId, () => {
+  if (route.path !== detailPath) return
+  showEditModal.value = false
+  editVipExpire = 0
   getUser()
 })
 
@@ -100,12 +108,15 @@ async function uploadFile(event) {
     return;
   }
   try {
+    if (!oss) await initOSS()
     // object表示上传到OSS的文件名称。
     // file表示浏览器中需要上传的文件，支持HTML5 file和Blob类型。
     const result = await oss.put("admin/banner/" + event.file.name, event.file)
     avatarList.value = []
     editAvatar.value = result.url
   } catch (e) {
+    avatarList.value = []
+    messageApi.error("头像上传失败，请重试")
     smartSentry.captureError(e)
   }
 }
@@ -134,8 +145,13 @@ function timestampToDateTime(timestamp) {
 }
 
 async function getUser() {
+  const userId = route.query.userId
+  if (!userId) {
+    loadFailed.value = true
+    return
+  }
+  loadFailed.value = false
   try {
-    let userId = route.query.userId
     let response = await getRequest("/getUser/" + userId)
     let responseData = response.data
     if (response.data.sex === 1) {
@@ -175,9 +191,9 @@ async function getUser() {
       responseData.vipExpireTime = '-'
     }
 
-    data.value = responseData
-
+    if (route.query.userId === userId) data.value = responseData
   } catch (e) {
+    if (route.query.userId === userId) loadFailed.value = true
     smartSentry.captureError(e)
   }
 }
@@ -278,18 +294,27 @@ async function submitEdit() {
 
 <template>
   <context-holder/>
-  <div>
+  <a-result v-if="loadFailed" status="error" title="用户资料加载失败">
+    <template #extra><a-button @click="getUser">重试</a-button></template>
+  </a-result>
+  <a-spin v-else-if="!data.userId || String(data.userId) !== route.query.userId"/>
+  <div v-else>
     <a-row>
 
       <a-col :span="12">
-        <a-card style="height: 800px">
-          <span>头像</span>
-          <a-button type="text" danger @click="switchShowEditModal(EDIT_TYPE_AVATAR,data.avatar)">修改</a-button>
-          <br/>
-          <div v-if="data.avatar.startsWith('http') || data.avatar.startsWith('data:image/')">
-            <a-image
-                :src="data.avatar"
-                :height="120"/>
+        <a-card class="soul-details-panel" style="height: 800px">
+          <div class="soul-profile-head">
+            <div v-if="data.avatar && (data.avatar.startsWith('http') || data.avatar.startsWith('data:image/'))" class="soul-profile-avatar">
+              <a-image :src="data.avatar" :width="96" :height="96"/>
+            </div>
+            <div v-else class="soul-profile-avatar soul-profile-fallback">头像</div>
+            <div class="soul-profile-meta">
+              <div class="soul-profile-label">头像
+                <a-button type="text" danger @click="switchShowEditModal(EDIT_TYPE_AVATAR,data.avatar)">修改</a-button>
+              </div>
+              <div class="soul-profile-name">{{ data.nickname }}</div>
+              <div class="soul-profile-id">ID：{{ data.userId }}</div>
+            </div>
           </div>
 
           <a-row>
@@ -391,59 +416,59 @@ async function submitEdit() {
       </a-col>
 
       <a-col :span="12">
-        <a-card style="height: 800px">
-
-          <a-row>
-            <a-col :span="12">
-              真人上传照片：
-              <br/>
+        <a-card class="soul-details-panel soul-photo-panel" style="height: 800px">
+          <div class="soul-photo-pair">
+            <div class="soul-photo-block">
+              <div class="soul-photo-label">真人上传照片：</div>
               <a-image
+                  v-if="data.realAuth && data.realAuth.faceImg"
+                  class="soul-photo-thumb"
                   :src="data.realAuth.faceImg"
-                  :height="120"
-                  :placeholder="true"
-                  :style="{visibility: data.realAuth.faceImg?'visible':'hidden',width:data.realAuth.faceImg?'auto':0}"/>
-            </a-col>
-            <a-col :span="12">
-              真人拍照照片：
-              <br/>
+                  :width="120"
+                  :height="120"/>
+              <div v-else class="soul-photo-empty">暂无</div>
+            </div>
+            <div class="soul-photo-block">
+              <div class="soul-photo-label">真人拍照照片：</div>
               <a-image
+                  v-if="data.realAuth && data.realAuth.realImg"
+                  class="soul-photo-thumb"
                   :src="data.realAuth.realImg"
-                  :height="120"
-                  :style="{visibility: data.realAuth.realImg?'visible':'hidden',width:data.realAuth.realImg?'auto':0}"/>
-            </a-col>
+                  :width="120"
+                  :height="120"/>
+              <div v-else class="soul-photo-empty">暂无</div>
+            </div>
+          </div>
 
-          </a-row>
-          <a-row>
-            <a-col :span="24">
-              女神照片：
-              <br/>
-              <a-list :grid="{ column: 5, columns:1}" :data-source="data.goddessAlbumList">
-                <template #renderItem="{ item }">
-                  <div style="background-color: rgba(255,255,255,0)">
-                    <div class="container">
-                      <a-image :src="item.image" class="img-container"/>
-                    </div>
-                  </div>
-                </template>
-              </a-list>
-              <a-button v-if="data.goddessAlbumList.length>5">更多</a-button>
-            </a-col>
-          </a-row>
-          <a-row>
-            <a-col :span="24">
-              相册：
-              <br/>
-              <a-list :grid="{ column: 5, columns:1,}" :data-source="data.albumList">
-                <template #renderItem="{ item }">
-                  <div class="container">
-                    <a-image :src="item.image" class="img-container"/>
-                  </div>
-                </template>
-              </a-list>
-              <a-button v-if="data.albumList.length>5">更多</a-button>
-            </a-col>
-          </a-row>
+          <div class="soul-photo-section">
+            <div class="soul-photo-label">女神照片：</div>
+            <div v-if="data.goddessAlbumList && data.goddessAlbumList.length" class="soul-photo-row">
+              <a-image
+                  v-for="(item, index) in data.goddessAlbumList"
+                  :key="index"
+                  class="soul-photo-thumb"
+                  :src="item.image"
+                  :width="120"
+                  :height="120"/>
+            </div>
+            <div v-else class="soul-photo-empty soul-photo-empty-wide">暂无</div>
+            <a-button v-if="data.goddessAlbumList && data.goddessAlbumList.length>5">更多</a-button>
+          </div>
 
+          <div class="soul-photo-section">
+            <div class="soul-photo-label">相册：</div>
+            <div v-if="data.albumList && data.albumList.length" class="soul-photo-row">
+              <a-image
+                  v-for="(item, index) in data.albumList"
+                  :key="index"
+                  class="soul-photo-thumb"
+                  :src="item.image"
+                  :width="120"
+                  :height="120"/>
+            </div>
+            <div v-else class="soul-photo-empty">暂无</div>
+            <a-button v-if="data.albumList && data.albumList.length>5">更多</a-button>
+          </div>
         </a-card>
       </a-col>
     </a-row>
@@ -523,5 +548,107 @@ async function submitEdit() {
   max-height: none; /* 清除图片默认的最大高度 */
   width: auto; /* 使图片宽度自适应容器 */
   height: auto; /* 使图片高度自适应容器 */
+}
+</style>
+
+<style scoped lang="less">
+.soul-details-card {
+  background: #fff;
+  border: 1px solid #f0eef4;
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+:deep(.ant-btn-primary) {
+  background: linear-gradient(135deg, #ff8ea3, #f26f8d);
+  border: none;
+}
+</style>
+
+<style scoped lang="less">
+.soul-details-panel {
+  border-radius: 16px;
+  border: 1px solid #f0eef4;
+  box-shadow: 0 1px 2px rgba(20,19,26,.04);
+}
+.soul-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+.soul-profile-avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 24px;
+  overflow: hidden;
+  flex: none;
+}
+.soul-profile-fallback {
+  display: grid;
+  place-items: center;
+  background: #f5f4f8;
+  color: #8a8699;
+}
+.soul-profile-label { color: #8a8699; font-size: 13px; }
+.soul-profile-name { font-size: 22px; font-weight: 700; margin-top: 6px; }
+.soul-profile-id { color: #8a8699; margin-top: 4px; }
+</style>
+
+<style scoped lang="less">
+.soul-details-panel :deep(.ant-image-img) {
+  border-radius: 14px;
+  object-fit: cover;
+}
+.container {
+  border-radius: 14px;
+}
+</style>
+
+<style scoped lang="less">
+.soul-photo-panel :deep(.ant-card-body) {
+  padding: 20px;
+}
+.soul-photo-pair {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.soul-photo-block {
+  flex: none;
+}
+.soul-photo-label {
+  color: #6b6779;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.soul-photo-section {
+  margin-top: 20px;
+}
+.soul-photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.soul-photo-thumb,
+.soul-photo-thumb :deep(.ant-image-img) {
+  width: 120px;
+  height: 120px;
+  border-radius: 12px;
+  object-fit: cover;
+  overflow: hidden;
+}
+.soul-photo-empty {
+  width: 120px;
+  height: 120px;
+  border-radius: 12px;
+  background: #f5f4f8;
+  color: #a5a1b3;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+}
+.soul-photo-empty-wide {
+  height: 90px;
 }
 </style>

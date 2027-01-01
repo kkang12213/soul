@@ -17,6 +17,8 @@ import javax.imageio.stream.ImageInputStream;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 
 @RestController
@@ -68,6 +70,45 @@ public class LocalShopController {
         result.put("calls", db.queryForList("SELECT caller,callee,mode,state,started_at AS started,TIMESTAMPDIFF(SECOND,connected_at,COALESCE(ended_at,NOW())) AS seconds FROM local_call ORDER BY started_at DESC LIMIT 100"));
         result.put("deliveries", db.queryForList("SELECT recipient,kind,state,attempts,created_at AS created FROM local_delivery ORDER BY id DESC LIMIT 100"));
         return ResponseDTO.ok(result);
+    }
+
+    @GetMapping("/adReport")
+    public ResponseDTO<List<Map<String,Object>>> adReport(@RequestParam String start,@RequestParam String end,
+            @RequestParam(defaultValue="") String slot,@RequestParam(required=false) Integer pos,
+            @RequestParam(defaultValue="detail") String groupBy) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        if ((!slot.isEmpty() && !AD_SLOTS.contains(slot)) || (pos!=null && (slot.isEmpty() || pos<1)))
+            return ResponseDTO.userErrorParam("请选择有效的广告位和计划");
+        long first,last;
+        try {
+            first=LocalDate.parse(start).toEpochDay();
+            last=LocalDate.parse(end).toEpochDay();
+        } catch (DateTimeParseException e) {
+            return ResponseDTO.userErrorParam("日期格式应为 YYYY-MM-DD");
+        }
+        if (first<0 || last<first || last-first>=366)
+            return ResponseDTO.userErrorParam("请选择连续 1 至 366 天");
+        String groups;
+        switch (groupBy) {
+            case "date": groups="day_no"; break;
+            case "slot": groups="slot"; break;
+            case "plan": groups="slot,pos"; break;
+            case "detail": groups="day_no,slot,pos"; break;
+            default: return ResponseDTO.userErrorParam("报表维度无效");
+        }
+        List<Object> args=new ArrayList<>(Arrays.asList(first,last));
+        String where=" WHERE tracking=1 AND viewed IS NOT NULL AND day_no BETWEEN ? AND ?";
+        if (!slot.isEmpty()) { where+=" AND slot=?"; args.add(slot); }
+        if (pos!=null) { where+=" AND pos=?"; args.add(pos); }
+        List<Map<String,Object>> rows=db.queryForList("SELECT "+groups+
+            ",COUNT(*) AS impressions,COUNT(clicked) AS clicks FROM local_ad_view"+where+
+            " GROUP BY "+groups+" ORDER BY "+groups.replace("day_no","day_no DESC")+" LIMIT 10001",args.toArray());
+        if (rows.size()>10000) return ResponseDTO.userErrorParam("结果超过一万行，请缩小范围或切换汇总维度");
+        for (Map<String,Object> row:rows) {
+            Number day=(Number)row.remove("day_no");
+            if (day!=null) row.put("date",LocalDate.ofEpochDay(day.longValue()).toString());
+        }
+        return ResponseDTO.ok(rows);
     }
 
     @GetMapping("/photo/{id}")
@@ -215,4 +256,199 @@ public class LocalShopController {
         }
         return count>0 ? ResponseDTO.ok("已保存") : ResponseDTO.userErrorParam("记录不存在");
     }
+
+    private int pageNo(Integer page) {
+        return page == null || page < 1 ? 1 : page;
+    }
+
+    private int pageSize(Integer pageSize) {
+        if (pageSize == null || pageSize < 1) return 20;
+        return Math.min(pageSize, 100);
+    }
+
+    private ResponseDTO<Map<String, Object>> pageResult(String countSql, String listSql, List<Object> args, Integer page, Integer pageSize) {
+        int size = pageSize(pageSize);
+        int current = pageNo(page);
+        Long total = db.queryForObject(countSql, Long.class, args.toArray());
+        if (total == null) total = 0L;
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(size);
+        pageArgs.add((current - 1) * size);
+        List<Map<String, Object>> items = db.queryForList(listSql + " LIMIT ? OFFSET ?", pageArgs.toArray());
+        Map<String, Object> result = new HashMap<>();
+        result.put("items", items);
+        result.put("total", total);
+        result.put("page", current);
+        result.put("pageSize", size);
+        result.put("hasMore", (long) current * size < total);
+        return ResponseDTO.ok(result);
+    }
+
+    private void addRange(StringBuilder where, List<Object> args, String column, String from, String to) {
+        if (from != null && !from.isBlank()) {
+            where.append(" AND ").append(column).append(" >= ?");
+            args.add(from + " 00:00:00");
+        }
+        if (to != null && !to.isBlank()) {
+            where.append(" AND ").append(column).append(" < DATE_ADD(?, INTERVAL 1 DAY)");
+            args.add(to);
+        }
+    }
+
+    @GetMapping("/cases")
+    public ResponseDTO<Map<String, Object>> cases(@RequestParam(required = false) Integer page,
+                                                  @RequestParam(required = false) Integer pageSize,
+                                                  @RequestParam(required = false) String kind,
+                                                  @RequestParam(required = false) String state) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (kind != null && !kind.isBlank()) { where.append(" AND kind=?"); args.add(kind); }
+        if (state != null && !state.isBlank()) { where.append(" AND state=?"); args.add(state); }
+        return pageResult(
+            "SELECT COUNT(*) FROM local_case" + where,
+            "SELECT id,owner,peer,kind,note,state,reply,created FROM local_case" + where + " ORDER BY state='pending' DESC,id DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/media")
+    public ResponseDTO<Map<String, Object>> media(@RequestParam(required = false) Integer page,
+                                                 @RequestParam(required = false) Integer pageSize,
+                                                 @RequestParam(required = false) String target) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE target IN ('avatar','post') AND photo IS NOT NULL");
+        List<Object> args = new ArrayList<>();
+        if (target != null && !target.isBlank()) {
+            if (!Arrays.asList("avatar", "post").contains(target)) return ResponseDTO.userErrorParam("图片类型无效");
+            where.append(" AND target=?");
+            args.add(target);
+        }
+        return pageResult(
+            "SELECT COUNT(*) FROM local_media" + where,
+            "SELECT media_id AS media,owner_id AS uid,target,created_at AS posted FROM local_media" + where + " ORDER BY created_at DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/posts")
+    public ResponseDTO<Map<String, Object>> posts(@RequestParam(required = false) Integer page,
+                                                 @RequestParam(required = false) Integer pageSize,
+                                                 @RequestParam(required = false) Integer hidden,
+                                                 @RequestParam(required = false) Integer uid) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (hidden != null) { where.append(" AND is_hidden=?"); args.add(hidden); }
+        if (uid != null) { where.append(" AND user_id=?"); args.add(uid); }
+        return pageResult(
+            "SELECT COUNT(*) FROM oc_activity" + where,
+            "SELECT activity_id AS id,user_id AS uid,content,CAST(is_hidden AS UNSIGNED) AS hidden FROM oc_activity" + where + " ORDER BY activity_id DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/orders")
+    public ResponseDTO<Map<String, Object>> orders(@RequestParam(required = false) Integer page,
+                                                  @RequestParam(required = false) Integer pageSize,
+                                                  @RequestParam(required = false) String from,
+                                                  @RequestParam(required = false) String to) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE gift_cost>0");
+        List<Object> args = new ArrayList<>();
+        addRange(where, args, "created_at", from, to);
+        return pageResult(
+            "SELECT COUNT(*) FROM local_message" + where,
+            "SELECT sender,recipient,body,gift_cost AS price,created_at AS sent FROM local_message" + where + " ORDER BY id DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/recharges")
+    public ResponseDTO<Map<String, Object>> recharges(@RequestParam(required = false) Integer page,
+                                                     @RequestParam(required = false) Integer pageSize,
+                                                     @RequestParam(required = false) String from,
+                                                     @RequestParam(required = false) String to) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        addRange(where, args, "l.created_at", from, to);
+        String base = " FROM local_recharge r JOIN local_ledger l ON l.id=r.ledger_id" + where;
+        return pageResult(
+            "SELECT COUNT(*)" + base,
+            "SELECT l.id,l.user_id AS uid,l.amount,l.kind,r.channel,r.yuan,DATE_FORMAT(l.created_at,'%Y-%m-%d %H:%i') AS stamp" + base + " ORDER BY l.id DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/calls")
+    public ResponseDTO<Map<String, Object>> calls(@RequestParam(required = false) Integer page,
+                                                 @RequestParam(required = false) Integer pageSize,
+                                                 @RequestParam(required = false) String from,
+                                                 @RequestParam(required = false) String to) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        addRange(where, args, "started_at", from, to);
+        return pageResult(
+            "SELECT COUNT(*) FROM local_call" + where,
+            "SELECT caller,callee,mode,state,started_at AS started,TIMESTAMPDIFF(SECOND,connected_at,COALESCE(ended_at,NOW())) AS seconds FROM local_call" + where + " ORDER BY started_at DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/sms")
+    public ResponseDTO<Map<String, Object>> sms(@RequestParam(required = false) Integer page,
+                                               @RequestParam(required = false) Integer pageSize,
+                                               @RequestParam(required = false) String from,
+                                               @RequestParam(required = false) String to) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        addRange(where, args, "created", from, to);
+        return pageResult(
+            "SELECT COUNT(*) FROM local_sms_log" + where,
+            "SELECT id,masked,state,created FROM local_sms_log" + where + " ORDER BY id DESC",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/members")
+    public ResponseDTO<Map<String, Object>> members(@RequestParam(required = false) Integer page,
+                                                   @RequestParam(required = false) Integer pageSize,
+                                                   @RequestParam(required = false) Integer active,
+                                                   @RequestParam(required = false) String keyword) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (active != null) {
+            where.append(" AND IF(vip=1 AND vip_expire_time>UNIX_TIMESTAMP(),1,0)=?");
+            args.add(active);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            where.append(" AND (nickname LIKE ? OR CAST(user_id AS CHAR)=?)");
+            args.add("%" + keyword.trim() + "%");
+            args.add(keyword.trim());
+        }
+        return pageResult(
+            "SELECT COUNT(*) FROM oc_user" + where,
+            "SELECT user_id AS uid,nickname,avatar,vip_expire_time AS expiry, IF(vip=1 AND vip_expire_time>UNIX_TIMESTAMP(),1,0) AS active FROM oc_user" + where + " ORDER BY user_id",
+            args, page, pageSize);
+    }
+
+    @GetMapping("/overview")
+    public ResponseDTO<Map<String, Object>> overview() {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        return ResponseDTO.ok(db.queryForMap("SELECT (SELECT COUNT(*) FROM oc_user) AS users,(SELECT COUNT(*) FROM local_case WHERE state='pending') AS pending,(SELECT COUNT(*) FROM local_invite WHERE inviter IS NOT NULL) AS invited,(SELECT COUNT(*) FROM local_call WHERE state='connected') AS calls"));
+    }
+
+    @GetMapping("/ledger")
+    public ResponseDTO<Map<String, Object>> ledger(@RequestParam(required = false) Integer page,
+                                                  @RequestParam(required = false) Integer pageSize,
+                                                  @RequestParam(required = false) String kind,
+                                                  @RequestParam(required = false) Integer uid) {
+        if (!admin()) return ResponseDTO.userErrorParam("仅限管理员");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (kind != null && !kind.isBlank()) { where.append(" AND kind=?"); args.add(kind); }
+        if (uid != null) { where.append(" AND user_id=?"); args.add(uid); }
+        return pageResult(
+            "SELECT COUNT(*) FROM local_ledger" + where,
+            "SELECT id,user_id AS uid,kind,amount,request_id AS ref,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i') AS stamp FROM local_ledger" + where + " ORDER BY id DESC",
+            args, page, pageSize);
+    }
+
 }

@@ -37,7 +37,11 @@ class LocalCalls(private val hub:LocalHub, private val db: JdbcTemplate, private
     @Synchronized
     fun current():Map<String,Any> {
         val user=me()
-        return active[user]?.view(user) ?: emptyMap()
+        val call = active[user] ?: return emptyMap()
+        val ticket = push.answerTicket(call.id)
+        return if (user == call.callee && call.state == "ringing" && ticket != null) {
+            call.view(user) + ("answerTicket" to ticket)
+        } else call.view(user)
     }
 
     @GetMapping("/history")
@@ -58,6 +62,7 @@ class LocalCalls(private val hub:LocalHub, private val db: JdbcTemplate, private
     private fun end(c:Call,state:String) {
         db.update("UPDATE local_call SET state=?,ended_at=NOW() WHERE call_id=?",state,c.id)
         db.update("UPDATE local_delivery SET state='cancelled' WHERE ref_id=? AND state='pending'",c.id)
+        push.cancelAnswer(c.id)
         active.remove(c.caller)
         active.remove(c.callee)
         c.state=state
@@ -89,6 +94,7 @@ class LocalCalls(private val hub:LocalHub, private val db: JdbcTemplate, private
             "answer" -> {
                 if(user!=c.callee||c.state!="ringing") reject("不能接听")
                 db.update("UPDATE local_call SET state='connecting',answered_at=NOW() WHERE call_id=?",id)
+                push.cancelAnswer(c.id)
                 c.answer=sdp
                 c.state="connecting"
                 c.deadline=java.lang.System.currentTimeMillis()+30000

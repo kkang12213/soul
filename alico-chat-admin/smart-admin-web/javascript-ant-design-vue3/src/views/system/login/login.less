@@ -1,25 +1,79 @@
 .login-container {
   width: 100%;
   height: 100%;
-  //background: url(/@/assets/images/login/login-bg.jpg) no-repeat center;
-  background: #001529;
-  background-size: cover;
+  min-height: 100vh;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  background: #14131a;
   .box-item {
-    width: 444px;
-    height: 570px;
     &.desc {
-      background: #003b94;
-      border-radius: 12px 0px 0px 12px;
-      box-shadow: 0px 16px 73px 8px rgba(203, 203, 203, 0.2);
-      padding: 23px 25px;
+      flex: 1.1;
+      min-width: 420px;
+      color: #fff;
+      padding: 70px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background:
+        radial-gradient(700px 500px at 20% 20%, #4a2f55, transparent 70%),
+        radial-gradient(600px 500px at 80% 90%, #5a2a45, transparent 70%),
+        #17161d;
+      border-radius: 0;
+      box-shadow: none;
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 20px;
+        font-weight: 700;
+        .mark {
+          width: 40px;
+          height: 40px;
+          border-radius: 12px;
+          display: grid;
+          place-items: center;
+          background: linear-gradient(135deg, #ff9aad, #a77bff);
+          font-size: 22px;
+        }
+      }
+      .hero {
+        font-size: 44px;
+        font-weight: 800;
+        line-height: 1.3;
+      }
+      .sub {
+        color: #bdb7cc;
+        margin-top: 16px;
+        font-size: 16px;
+      }
+      .faces {
+        display: flex;
+        gap: 14px;
+        margin-top: 36px;
+        .face {
+          width: 52px;
+          height: 52px;
+          border-radius: 14px;
+          display: grid;
+          place-items: center;
+          font-size: 28px;
+          background: #2b2a36;
+        }
+      }
+      .foot {
+        color: #77738a;
+        font-size: 13px;
+      }
     }
     &.login {
-      background: #ffffff;
-      border-radius: 12px 12px 12px 12px;
-      padding: 34px 42px;
+      width: 560px;
+      max-width: 46vw;
+      background: #fff;
+      color: #1f1d2b;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 0 80px;
+      border-radius: 0;
       position: relative;
     }
     .login-qr {
@@ -29,180 +83,68 @@
       width: 66px;
       height: 66px;
     }
-    .logo {
-      width: 180px;
-      height: 42px;
-      align-self: start;
-    }
-    .welcome {
-      margin-top: 12px;
-      font-size: 26px;
-      font-weight: bold;
-      color: #ffffff;
-      p {
-        margin-bottom: 0;
-      }
-      .desc {
-        font-size: 15px;
-        font-weight: 500;
-        margin: 40px 0 60px 0;
-        line-height: 21px;
-
-        .setence {
-          font-size: 13px;
-          // text-decoration: underline;
-          font-style: italic;
-        }
-        .author {
-          float: right;
-          font-size: 13px;
-          margin-top: 10px;
-          text-decoration: underline;
-          font-style: italic;
-        }
-      }
-    }
-    .app-qr-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-around;
-      margin-top: 20px;
-      .app-qr {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-direction: column;
-        width: 50%;
-        > img {
-          width: 112px;
-          height: 112px;
-        }
-
-        .qr-desc {
-          display: flex;
-          align-items: center;
-          margin-top: 11px;
-          font-size: 12px;
-          font-weight: 500;
-          text-align: center;
-          color: #ffffff;
-          > img {
-            width: 15px;
-            height: 18px;
-            margin-right: 9px;
-          }
-        }
-
-        .qr-desc-marquee {
-          width: 100%;
-          display: flex;
-          align-items: center;
-          margin-top: 11px;
-          font-size: 12px;
-          font-weight: 500;
-          text-align: center;
-          color: #ffffff;
-
-          @keyframes marquee {
-            0% {
-              transform: translateX(0);
-            }
-            100% {
-              transform: translateX(-30%);
-            }
-          }
-
-          .marquee {
-            flex: 1;
-            overflow: hidden;
-            span {
-              display: inline-block;
-              width: 100%;
-              white-space: nowrap;
-               animation: marquee 5s linear infinite;
-            }
-          }
-        }
-      }
-    }
     .login-title {
-      font-size: 30px;
-      font-weight: 700;
-      text-align: center;
-      color: #1e1e1e;
-      margin-bottom: 35px;
+      font-size: 28px;
+      font-weight: 800;
+      text-align: left;
+      color: #1f1d2b;
+      margin-bottom: 8px;
+    }
+    .login-sub {
+      color: #8a8699;
+      margin-bottom: 32px;
     }
     .login-form {
       .captcha-input {
         width: 60%;
       }
-
       .captcha-img {
         cursor: pointer;
+        height: 46px;
+        border-radius: 10px;
+        margin-left: 12px;
       }
     }
     .ant-input,
     .ant-input-affix-wrapper {
-      height: 44px;
-      border: 1px solid #ededed;
-      border-radius: 4px;
-    }
-
-    .eye-box {
-      position: absolute;
-      right: 15px;
-      top: 10px;
-      .eye-icon {
-        width: 20px;
-        height: 20px;
-        cursor: pointer;
-      }
+      height: 46px;
+      border: 1px solid #e2dfe9;
+      border-radius: 10px;
+      background: #faf9fc;
     }
     .btn {
-      width: 350px;
-      height: 50px;
-      background: #1890ff;
-      border-radius: 4px;
+      width: 100%;
+      height: 48px;
+      background: linear-gradient(135deg, #ff8ea3, #f26f8d);
+      border-radius: 12px;
       font-size: 16px;
       font-weight: 700;
       text-align: center;
       color: #ffffff;
-      line-height: 50px;
+      line-height: 48px;
       cursor: pointer;
+      border: none;
     }
   }
-
   .more {
-    margin-top: 30px;
-    .title-box {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      > p {
-        margin-bottom: 0;
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .login-container {
+    flex-direction: column;
+    .box-item.desc {
+      min-height: 220px;
+      padding: 32px;
+      .hero {
+        font-size: 28px;
       }
     }
-    .line {
-      width: 114px;
-      height: 1px;
-      background: #e6e6e6;
-    }
-    .title {
-      font-size: 14px;
-      font-weight: 500;
-      color: #a1aebe;
-      margin: 0 19px;
-    }
-    .login-type {
-      padding: 0 50px;
-      margin-top: 25px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      > img {
-        width: 22px;
-        height: 22px;
-      }
+    .box-item.login {
+      width: 100%;
+      max-width: none;
+      padding: 40px 28px;
     }
   }
 }

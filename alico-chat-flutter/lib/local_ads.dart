@@ -296,27 +296,141 @@ class _AdViewState extends State<_AdView> {
           : const EdgeInsets.only(bottom: gap),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(children: [
-          const Text('广告', style: sub),
-          const SizedBox(width: gap),
+          const Text('广告', style: micro),
+          const SizedBox(width: 8),
           Expanded(
               child: Text(caption,
                   style: titleStyle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis)),
-          if (popup) TextButton(onPressed: close, child: Text('关闭 $remaining')),
-          if (splash)
-            TextButton(onPressed: close, child: Text('跳过 $remaining')),
+          if (popup || splash)
+            TextButton(
+                onPressed: close,
+                style: TextButton.styleFrom(
+                    backgroundColor: const Color(0x22ffffff),
+                    foregroundColor: text,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        side: const BorderSide(color: line))),
+                child: Text(popup ? '关闭 $remaining' : '跳过 $remaining',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
         ]),
         if (splash)
-          Expanded(child: Center(child: picture))
+          Expanded(
+              child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: ClipRRect(
+                      borderRadius: BorderRadius.circular(radius),
+                      child: ColoredBox(
+                          color: panel2,
+                          child: Center(child: picture)))))
         else
           SizedBox(
-              height: popup || stream ? postSize : rowHeight, child: picture),
+              height: popup || stream ? postSize : rowHeight,
+              child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: picture)),
         if (clickable && bytes != null)
-          TextButton(
-              onPressed: () => follow(target), child: const Text('查看详情')),
+          Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SizedBox(
+                  width: double.infinity,
+                  child: popup
+                      ? TextButton(
+                          onPressed: () => follow(target),
+                          style: TextButton.styleFrom(foregroundColor: accent),
+                          child: const Text('查看详情',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 15)))
+                      : FilledButton(
+                          onPressed: () => follow(target),
+                          child: const Text('查看详情')))),
       ]),
     );
     return stream ? box(content) : content;
   }
+}
+
+/// Named ad components used by live screens; wrap proven _AdRotation/_AdView.
+class SoulAdSplash extends StatelessWidget {
+  const SoulAdSplash(
+      {super.key,
+      required this.ad,
+      required this.onOpen,
+      required this.feed});
+  final RowData ad;
+  final ValueChanged<String> onOpen;
+  final bool feed;
+  @override
+  Widget build(BuildContext context) =>
+      _AdView(ad: ad, onOpen: onOpen, feed: feed);
+}
+
+class SoulAdBanner extends StatelessWidget {
+  const SoulAdBanner(
+      {super.key,
+      required this.initial,
+      required this.onOpen,
+      required this.feed});
+  final RowData? initial;
+  final ValueChanged<String> onOpen;
+  final bool feed;
+  @override
+  Widget build(BuildContext context) => _AdRotation(
+      slot: 'banner',
+      initial: initial,
+      onOpen: onOpen,
+      feed: feed);
+}
+
+class SoulAdStream extends StatelessWidget {
+  const SoulAdStream(
+      {super.key,
+      required this.initial,
+      required this.onOpen,
+      required this.feed});
+  final RowData? initial;
+  final ValueChanged<String> onOpen;
+  final bool feed;
+  @override
+  Widget build(BuildContext context) => _AdRotation(
+      slot: 'stream',
+      initial: initial,
+      onOpen: onOpen,
+      feed: feed);
+}
+
+class SoulAdPopup extends StatelessWidget {
+  const SoulAdPopup(
+      {super.key,
+      required this.ad,
+      required this.onOpen,
+      required this.feed});
+  final RowData ad;
+  final ValueChanged<String> onOpen;
+  final bool feed;
+  @override
+  Widget build(BuildContext context) =>
+      _AdView(ad: ad, onOpen: onOpen, feed: feed);
+}
+
+class SoulAdFloating extends StatelessWidget {
+  const SoulAdFloating(
+      {super.key,
+      required this.initial,
+      required this.onOpen,
+      required this.feed,
+      required this.onDismiss});
+  final RowData? initial;
+  final ValueChanged<String> onOpen;
+  final bool feed;
+  final VoidCallback onDismiss;
+  @override
+  Widget build(BuildContext context) => _AdRotation(
+      slot: 'floating',
+      initial: initial,
+      onOpen: onOpen,
+      feed: feed,
+      onDismiss: onDismiss);
 }

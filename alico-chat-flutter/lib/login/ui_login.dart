@@ -25,68 +25,108 @@ class _Widget extends State<UiLogin> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xff14131a),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         shadowColor: Colors.transparent,
+        elevation: 0,
       ),
-      body: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(color: Colors.blue, borderRadius: BorderRadius.circular(20)),
-            child: Center(
-              child: Text(
-                "AlicoChat",
-                style: TextStyle(color: Colors.white),
-              ),
-            ),
-          ),
-          Column(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Column(
             children: [
-              InkWell(
-                child: Container(
-                  margin: EdgeInsets.only(right: 50, left: 50),
-                  height: 50,
-                  alignment: AlignmentDirectional.center,
-                  decoration: BoxDecoration(color: Colors.blue, borderRadius: BorderRadius.circular(10)),
-                  child: Text(
-                    "选择已有用户",
-                    style: TextStyle(color: Colors.white),
+              const Spacer(flex: 2),
+              Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xffff8ea3), Color(0xffbea1ff)],
                   ),
                 ),
+                child: const Center(
+                  child: Text('🪐', style: TextStyle(fontSize: 44)),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'AlicoChat',
+                style: TextStyle(
+                  color: Color(0xfff4f2f8),
+                  fontSize: 32,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '上游开发登录入口',
+                style: TextStyle(color: Color(0xffa9a6b8), fontSize: 14),
+              ),
+              const Spacer(flex: 3),
+              InkWell(
+                borderRadius: BorderRadius.circular(16),
                 onTap: () {
                   HelperNavigator.push(context, UiExistUserList());
                 },
-              ),
-              SizedBox(
-                height: 10,
-              ),
-              InkWell(
                 child: Container(
-                  margin: EdgeInsets.only(right: 50, left: 50),
-                  height: 50,
-                  alignment: AlignmentDirectional.center,
-                  decoration: BoxDecoration(color: Colors.blue, borderRadius: BorderRadius.circular(10)),
-                  child: Text(
-                    "快捷登录",
-                    style: TextStyle(color: Colors.white),
+                  height: 52,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xff23222c),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Text(
+                    '选择已有用户',
+                    style: TextStyle(
+                      color: Color(0xfff4f2f8),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
+              ),
+              const SizedBox(height: 12),
+              InkWell(
+                borderRadius: BorderRadius.circular(16),
                 onTap: () {
                   _login();
                 },
+                child: Container(
+                  height: 52,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xffff8ea3), Color(0xffff6f8e)],
+                    ),
+                  ),
+                  child: const Text(
+                    '快捷登录',
+                    style: TextStyle(
+                      color: Color(0xff2a1720),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               ),
               Visibility(
+                visible: false,
                 child: InkWell(
                   child: Container(
-                    margin: EdgeInsets.only(right: 50, left: 50),
+                    margin: const EdgeInsets.only(right: 50, left: 50),
                     height: 50,
                     alignment: AlignmentDirectional.center,
-                    decoration: BoxDecoration(color: Colors.blue, borderRadius: BorderRadius.circular(10)),
-                    child: Text(
-                      "登录",
+                    decoration: BoxDecoration(
+                      color: const Color(0xffff879c),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Text(
+                      '登录',
                       style: TextStyle(color: Colors.white),
                     ),
                   ),
@@ -94,13 +134,17 @@ class _Widget extends State<UiLogin> {
                     _login();
                   },
                 ),
-                visible: false,
               ),
+              const SizedBox(height: 16),
+              const Text(
+                '本地体验版使用 lib/local.dart 入口，此页为上游保留页面',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xffa9a6b8), fontSize: 12),
+              ),
+              const SizedBox(height: 28),
             ],
           ),
-          SizedBox(),
-          SizedBox(),
-        ],
+        ),
       ),
     );
   }

@@ -12,6 +12,7 @@ import { defineStore } from 'pinia';
 import localKey from '/@/constants/local-storage-key-const';
 import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
 import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
+import { mergeSoulOpsMenus } from '/@/constants/soul-ops-menu';
 import { getTokenFromCookie } from '/@/utils/cookie-util';
 import { localClear, localRead, localSave } from '/@/utils/local-util';
 
@@ -126,11 +127,15 @@ export const useUserStore = defineStore({
       this.lastLoginUserAgent = data.lastLoginUserAgent;
       this.lastLoginTime = data.lastLoginTime;
 
+      // Soul 运营 IA：合并可导航菜单（不改 DB；进销存/OA 不隐藏）
+      const menuList = data.administratorFlag ? mergeSoulOpsMenus(data.menuList || []) : (data.menuList || []);
+      data.menuList = menuList;
+
       //菜单权限
-      this.menuTree = buildMenuTree(data.menuList);
+      this.menuTree = buildMenuTree(menuList);
 
       //拥有路由的菜单
-      this.menuRouterList = data.menuList.filter((e) => e.path || e.frameUrl);
+      this.menuRouterList = menuList.filter((e) => e.path || e.frameUrl);
 
       //父级菜单集合
       this.menuParentIdListMap = buildMenuParentIdListMap(this.menuTree);

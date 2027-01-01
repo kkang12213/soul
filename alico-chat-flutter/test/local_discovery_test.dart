@@ -27,6 +27,7 @@ void main() {
             'data': {'token': 'fixture', 'userId': 1, 'nickname': '测试'}
           },
         '/local/home' => {
+            'gold': 20,
             'profile': {'name': '测试'},
             'users': [
               for (final n in [2, 3])

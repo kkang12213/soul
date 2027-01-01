@@ -24,16 +24,18 @@ class _Shop extends StatefulWidget {
 }
 
 class _ShopState extends State<_Shop> {
-  bool bag = false, waiting = false;
+  bool bag = false, waiting = false, stale = false;
   int index = 0;
   String note = '';
   final pager = PageController();
   _SocialState get owner => widget.owner;
-  List get items => bag
-      ? owner.data!['bag']
-      : (owner.data!['catalog'] as List)
-          .where((g) => g['enabled'] == 1)
-          .toList();
+  List get items {
+    final data = owner.data;
+    if (data == null) return const [];
+    return bag
+        ? data['bag']
+        : (data['catalog'] as List).where((g) => g['enabled'] == 1).toList();
+  }
   @override
   void dispose() {
     pager.dispose();
@@ -50,57 +52,118 @@ class _ShopState extends State<_Shop> {
   }
 
   Future<void> submit(bool buy) async {
+    if (waiting || stale) return;
+    final owner = widget.owner;
+    final route = ModalRoute.of(context);
     final item = items[index];
+    setState(() => waiting = true);
     int? peer = widget.peer;
     if (!buy && peer == null) {
       peer = await showModalBottomSheet<int>(
           context: context,
           builder: (c) => SafeArea(
                   child: ListView(children: [
-                const ListTile(title: Text('选择收礼人', style: heading)),
+                sheetHandle(),
+                const Padding(
+                    padding: EdgeInsets.fromLTRB(pad, 0, pad, gap),
+                    child: Text('选择收礼人', style: heading)),
                 for (final u in owner.users)
                   ListTile(
                       leading: owner.portrait(u['uid']),
                       title: Text(u['name']),
-                      trailing: Text('赠送 ${item['name']}'),
+                      trailing: Text('赠送 ${item['name']}',
+                          style: const TextStyle(color: muted, fontSize: 13)),
                       onTap: () => Navigator.pop(c, u['uid']))
               ])));
-      if (peer == null || !mounted) return;
-    }
-    setState(() {
-      waiting = true;
-      note = '';
-    });
-    try {
-      await owner.action(
-          buy
-              ? '购买'
-              : bag
-                  ? '背包赠送'
-                  : '送礼',
-          peer: peer ?? 0,
-          value: item['name'],
-          price: item['price']);
       if (!mounted) return;
-      if (!buy) {
-        Navigator.pop(context, item['slot']);
+      if (peer == null) {
+        setState(() => waiting = false);
         return;
       }
-      setState(() => note = '${item['name']} 已放入背包');
-      await owner.load();
-    } on DioException catch (e) {
-      if (mounted) {
-        setState(() => note = e.response?.statusCode == 400
-            ? e.response!.data['message']
-            : '请刷新确认操作结果');
+    }
+    final kind = buy
+        ? '购买'
+        : bag
+            ? '背包赠送'
+            : '送礼';
+    final key = '$kind|${peer ?? 0}|${item['name']}|${item['price']}';
+    final session = owner._session;
+    setState(() => note = '');
+    var sessionExpired = false;
+    String? receipt;
+    bool current() => owner.mounted && session == owner._session;
+    bool visible() => mounted && route?.isCurrent == true;
+    void report(String message) {
+      if (!current()) return;
+      if (visible()) {
+        setState(() => note = message);
+      } else {
+        owner.toast(message);
       }
+    }
+    void syncFailed() {
+      if (!current()) return;
+      if (visible()) setState(() => stale = true);
+      report('$receipt，余额和背包未同步，请刷新商城');
+    }
+    try {
+      final requestId = await owner._reservePurchase(key);
+      if (!visible() || !current()) return;
+      final result = await owner.action(
+          kind,
+          peer: peer ?? 0,
+          value: item['name'],
+          price: item['price'],
+          requestId: requestId);
+      if (!current()) return;
+      await owner._finishPurchase(key);
+      if (!current()) return;
+      if (!buy) {
+        owner._completeRequest(key);
+        if (mounted && route?.isCurrent == true) {
+          Navigator.pop(context, item['slot']);
+          return;
+        }
+        receipt = "${item['name']} 已赠送";
+      } else {
+        receipt = result['applied'] == true
+            ? "${item['name']} 已放入背包"
+            : "${item['name']} 已在背包中";
+        owner._confirmed.add(key);
+      }
+      if (await owner.load()) {
+        report(receipt);
+      } else if (current()) {
+        syncFailed();
+      }
+    } on FormatException catch (e) {
+      if (receipt == null) {
+        report(e.message);
+      } else {
+        syncFailed();
+      }
+    } on DioException catch (e) {
+      if (!current()) return;
+      if (owner.handleSessionError(e)) {
+        sessionExpired = true;
+        return;
+      }
+      if (receipt != null) {
+        syncFailed();
+        return;
+      }
+      final data = e.response?.data;
+      report(e.response?.statusCode == 400 && data is Map && data['message'] is String
+          ? data['message']
+          : '请刷新确认操作结果');
     } finally {
-      if (mounted) setState(() => waiting = false);
+      if (mounted && !sessionExpired) setState(() => waiting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (owner.data == null) return const SizedBox.shrink();
     final list = items;
     if (index >= list.length) {
       index = 0;
@@ -113,13 +176,24 @@ class _ShopState extends State<_Shop> {
             child: Padding(
                 padding: const EdgeInsets.all(gap),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  sheetHandle(),
                   Row(children: [
                     for (final b in [false, true])
-                      TextButton(
-                          onPressed: waiting ? null : () => choose(b),
-                          child: Text(b ? '背包' : '礼物',
-                              style:
-                                  TextStyle(color: b == bag ? accent : muted))),
+                      Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: TextButton(
+                              onPressed: waiting || stale ? null : () => choose(b),
+                              style: TextButton.styleFrom(
+                                  backgroundColor: b == bag
+                                      ? accent.withValues(alpha: .16)
+                                      : Colors.transparent,
+                                  foregroundColor: b == bag ? accent : muted,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(999))),
+                              child: Text(b ? '背包' : '礼物',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: b == bag ? accent : muted)))),
                     const Spacer(),
                     IconButton(
                         tooltip: '刷新商城',
@@ -127,17 +201,30 @@ class _ShopState extends State<_Shop> {
                         onPressed: waiting
                             ? null
                             : () async {
+                                if (waiting) return;
                                 setState(() => waiting = true);
-                                final ok = await owner.run(owner.load);
+                                final ok = await owner.run(() async {
+                                  final refreshed = await owner.load();
+                                  if (!refreshed) {
+                                    throw StateError('shop refresh did not complete');
+                                  }
+                                });
                                 if (mounted) {
-                                  choose(bag);
+                                  // Refresh must not clear an unfinished purchase requestId.
+                                  if (pager.hasClients) pager.jumpToPage(0);
                                   setState(() {
+                                    index = 0;
                                     waiting = false;
-                                    if (!ok) note = '刷新失败，请重试';
+                                    if (!ok) {
+                                      if (!stale) note = '刷新失败，请重试';
+                                    } else {
+                                      stale = false;
+                                      note = '';
+                                    }
                                   });
                                 }
                               }),
-                    if (count > 1)
+                    if (!stale && count > 1)
                       Text('${index ~/ pageSize + 1} / $count', style: sub),
                     IconButton(
                         onPressed: () => Navigator.pop(context),
@@ -145,9 +232,11 @@ class _ShopState extends State<_Shop> {
                   ]),
                   SizedBox(
                       height: shopHeight,
-                      child: list.isEmpty
-                          ? Center(
-                              child: Text(bag ? '背包是空的，去礼物页买一份吧' : '暂无在售礼物'))
+                      child: stale
+                          ? const Center(child: Text('请点击上方刷新按钮同步商城', style: sub))
+                          : list.isEmpty
+                          ? SoulEmptyState(title: bag ? '背包是空的，去礼物页买一份吧' : '暂无在售礼物',
+                              icon: Icons.card_giftcard_outlined)
                           : PageView.builder(
                               controller: pager,
                               itemCount: count,
@@ -169,43 +258,25 @@ class _ShopState extends State<_Shop> {
                                                 min(list.length,
                                                     (n + 1) * pageSize);
                                             i++)
-                                          InkWell(
+                                          SoulGiftTile(
+                                              art: giftArt(list[i]['slot']),
+                                              name: list[i]['name'],
+                                              price: list[i]['price'] as int,
+                                              quantity: bag
+                                                  ? list[i]['quantity'] as int
+                                                  : null,
+                                              premium: list[i]['premium'] == 1,
+                                              enabled: !(list[i]['premium'] == 1 &&
+                                                  !owner.vip),
+                                              selected: i == index,
                                               onTap: waiting
                                                   ? null
                                                   : () => setState(() {
                                                         index = i;
                                                         note = '';
-                                                      }),
-                                              child: Container(
-                                                  decoration: BoxDecoration(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              gap),
-                                                      border: Border.all(
-                                                          color: i == index
-                                                              ? accent
-                                                              : panel),
-                                                      color: i == index
-                                                          ? bg
-                                                          : panel),
-                                                  child: Column(
-                                                      mainAxisAlignment:
-                                                          MainAxisAlignment
-                                                              .center,
-                                                      children: [
-                                                        giftArt(
-                                                            list[i]['slot']),
-                                                        Text(list[i]['name'],
-                                                            style: tileText,
-                                                            maxLines: 1),
-                                                        Text(
-                                                            bag
-                                                                ? '× ${list[i]['quantity']}'
-                                                                : "${list[i]['premium'] == 1 ? 'VIP ' : ''}🪙 ${list[i]['price']}",
-                                                            style: micro)
-                                                      ])))
+                                                      }))
                                       ]))),
-                  if (count > 1)
+                  if (!stale && count > 1)
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                       for (int n = 0; n < count; n++)
                         IconButton(
@@ -220,17 +291,16 @@ class _ShopState extends State<_Shop> {
                         style: const TextStyle(color: gold)),
                   Row(children: [
                     Expanded(
-                        child: Text('🪙 ${owner.goldCount}',
-                            style: const TextStyle(color: gold))),
+                        child: stale ? const Text('待同步', style: sub) : SoulCoinBadge(amount: owner.goldCount)),
                     if (!bag && owner.enabled('购买'))
                       TextButton(
-                          onPressed: locked || waiting || selected == null
+                          onPressed: locked || waiting || stale || selected == null
                               ? null
                               : () => submit(true),
                           child: const Text('买入背包')),
                     if (owner.enabled('送礼'))
                       FilledButton(
-                        onPressed: locked || waiting || selected == null
+                        onPressed: locked || waiting || stale || selected == null
                             ? null
                             : () => submit(false),
                         child: Text(bag ? '背包赠送' : '赠送'))

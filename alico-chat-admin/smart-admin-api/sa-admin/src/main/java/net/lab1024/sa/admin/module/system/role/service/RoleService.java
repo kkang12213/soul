@@ -1,6 +1,7 @@
 package net.lab1024.sa.admin.module.system.role.service;
 
 import net.lab1024.sa.admin.module.system.role.dao.RoleDao;
+import net.lab1024.sa.admin.module.system.role.dao.RoleDataScopeDao;
 import net.lab1024.sa.admin.module.system.role.dao.RoleEmployeeDao;
 import net.lab1024.sa.admin.module.system.role.dao.RoleMenuDao;
 import net.lab1024.sa.admin.module.system.role.domain.entity.RoleEntity;
@@ -37,6 +38,9 @@ public class RoleService {
     @Resource
     private RoleEmployeeDao roleEmployeeDao;
 
+    @Resource
+    private RoleDataScopeDao roleDataScopeDao;
+
     /**
      * 新增添加角色
      */
@@ -68,6 +72,7 @@ public class RoleService {
         roleDao.deleteById(roleId);
         roleMenuDao.deleteByRoleId(roleId);
         roleEmployeeDao.deleteByRoleId(roleId);
+        roleDataScopeDao.deleteByRoleId(roleId);
         return ResponseDTO.ok();
     }
 
@@ -86,7 +91,7 @@ public class RoleService {
         }
 
         existRoleEntity = roleDao.getByRoleCode(roleUpdateForm.getRoleCode());
-        if (null != existRoleEntity) {
+        if (null != existRoleEntity && !existRoleEntity.getRoleId().equals(roleUpdateForm.getRoleId())) {
             return ResponseDTO.userErrorParam("角色编码重复，重复的角色为：" + existRoleEntity.getRoleName());
         }
 

@@ -108,21 +108,34 @@ extension _Hub on _SocialState {
     final submit = await showModalBottomSheet<bool>(
       context: context, isScrollControlled: true,
       builder: (c) => SafeArea(child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(pad), children: [
+        sheetHandle(),
         const Text('隐私与账号', style: heading),
-        const ListTile(title: Text('本地体验说明'),
-          subtitle: Text('公开资料和动态可被其他用户查看。聊天记录保存在本地服务，未发送的草稿仅在当前登录会话内保留。请勿上传真实证件。')),
-        ListTile(title: const Text('资料访问记录'),
-          subtitle: Text(enabled('visit') ? '浏览他人资料会产生访客记录。' : '当前不新增访客记录，原有记录仍保留。')),
-        const ListTile(title: Text('消息与安全'),
-          subtitle: Text('在消息页的会话设置中可关闭该会话的新消息提醒。举报和拉黑在对方资料页，黑名单在交友与服务中。')),
-        const ListTile(title: Text('申请注销账号'),
-          subtitle: Text('仅提交本地工单，受理不会删除账号、清除数据或变更金币。处理进度可在办理记录查看。')),
-        if (latest != null)
-          Text("最近申请 · ${ticketStatus(latest)}  ${latest['reply']}", style: sub),
-        if (!enabled('signoff'))
-          const Text('暂未开放新申请，可在交友与服务中联系客服。', style: sub)
-        else if (latest == null || latest['state'] != 'pending')
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('提交注销申请')),
+        const SizedBox(height: gap),
+        box(const ListTile(title: Text('本地体验说明'),
+          subtitle: Text('公开资料和动态可被其他用户查看。聊天记录保存在本地服务，未发送的草稿仅在当前登录会话内保留。请勿上传真实证件。'))),
+        const SizedBox(height: gap),
+        box(ListTile(title: const Text('资料访问记录'),
+          subtitle: Text(hub['invisible'] == true ? '会员隐身已开启，不新增访客记录。' : enabled('visit') ? '浏览他人资料会产生访客记录。' : '当前不新增访客记录，原有记录仍保留。'))),
+        const SizedBox(height: gap),
+        box(const ListTile(title: Text('消息与安全'),
+          subtitle: Text('在消息页的会话设置中可关闭该会话的新消息提醒。举报和拉黑在对方资料页，黑名单在交友与服务中。'))),
+        const SizedBox(height: gap),
+        box(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const ListTile(title: Text('申请注销账号'),
+            subtitle: Text('仅提交本地工单，受理不会删除账号、清除数据或变更金币。处理进度可在办理记录查看。')),
+          if (latest != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(pad, 0, pad, gap),
+              child: Text("最近申请 · ${ticketStatus(latest)}  ${latest['reply']}", style: sub)),
+          if (!enabled('signoff'))
+            const Padding(
+              padding: EdgeInsets.fromLTRB(pad, 0, pad, gap),
+              child: Text('暂未开放新申请，可在交友与服务中联系客服。', style: sub))
+          else if (latest == null || latest['state'] != 'pending')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(pad, 0, pad, pad),
+              child: FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('提交注销申请'))),
+        ])),
       ])));
     if (submit != true || !mounted) return;
     await requestSignoff();
@@ -157,6 +170,7 @@ extension _Hub on _SocialState {
                     shrinkWrap: true,
                     padding: const EdgeInsets.all(pad),
                     children: [
+                      sheetHandle(),
                   const Text('交友与服务', style: heading),
                   for (final n in hub['notices'])
                     ListTile(
@@ -169,7 +183,13 @@ extension _Hub on _SocialState {
                       '喜欢我的',
                       '我的心动',
                       '黑名单',
-                      '办理记录'
+                      '办理记录',
+                      if(enabled('match') && enabled('filters')) '婚恋匹配',
+                      if(enabled('feed') && enabled('postSearch')) '兴趣话题',
+                      if(enabled('ledger')) '聊天收益',
+                      if(enabled('visit') && vip) '隐身访问',
+                      '活跃任务',
+                      '规则与安全'
                     ])
                       ActionChip(
                           label: Text(key),
@@ -201,6 +221,11 @@ extension _Hub on _SocialState {
                         onTap: () => Navigator.pop(c, key))
                 ])));
     if (!mounted || result == null) return;
+    if (result == '婚恋匹配') return partnerSearch();
+    if (result == '兴趣话题') return topicList();
+    if (result == '聊天收益') return incomePage();
+    if (result == '隐身访问') return toggleInvisible();
+    if (result == '活跃任务' || result == '规则与安全') return guide(result);
     if (result == 'copied') {
       toast('邀请码已复制');
       return;
@@ -226,14 +251,23 @@ extension _Hub on _SocialState {
         context: context,
         builder: (c) => SafeArea(
                 child: ListView(shrinkWrap: true, children: [
+              sheetHandle(),
               ListTile(title: Text(result, style: heading)),
               if (items.isEmpty)
-                const ListTile(title: Text('暂无记录', style: sub)),
+                emptyHint('暂无记录', icon: Icons.inbox_outlined),
               for (final row in items)
                 if (tickets)
                   ListTile(
-                      title: Text("${row['kind']} · ${ticketStatus(row)}"),
-                      subtitle: Text("${row['stamp']}  ${row['reply']}"))
+                      title: Row(children: [
+                        Expanded(child: Text("${row['kind']}")),
+                        statusPill(ticketStatus(row),
+                            color: switch (row['state']) {
+                              'approved' => ok,
+                              'rejected' => danger,
+                              _ => gold,
+                            }),
+                      ]),
+                      subtitle: Text("${row['stamp']}  ${row['reply']}", style: sub))
                 else
                   ListTile(
                       leading: portrait(row['uid']),
@@ -268,29 +302,43 @@ extension _Hub on _SocialState {
                           decoration: const InputDecoration(labelText: '城市'),
                           maxLength: 30,
                           onChanged: (v) => city = v.trim()),
-                      for (final lower in [true, false])
-                        TextFormField(
-                            initialValue:
-                                (lower ? low : high)?.toString() ?? '',
-                            maxLength: 3,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly
-                            ],
-                            decoration: InputDecoration(
-                                labelText: lower ? '最小年龄' : '最大年龄'),
-                            onChanged: (v) => update(() {
-                                  if (lower) {
-                                    low = int.tryParse(v);
-                                  } else {
-                                    high = int.tryParse(v);
-                                  }
-                                })),
+                      const SizedBox(height: gap),
+                      Row(children: [
+                        for (final lower in [true, false])
+                          Expanded(
+                              child: Padding(
+                                  padding: EdgeInsets.only(
+                                      right: lower ? gap : 0),
+                                  child: TextFormField(
+                                      initialValue:
+                                          (lower ? low : high)?.toString() ?? '',
+                                      maxLength: 3,
+                                      keyboardType: TextInputType.number,
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.digitsOnly
+                                      ],
+                                      decoration: InputDecoration(
+                                          labelText: lower ? '最小年龄' : '最大年龄'),
+                                      onChanged: (v) => update(() {
+                                            if (lower) {
+                                              low = int.tryParse(v);
+                                            } else {
+                                              high = int.tryParse(v);
+                                            }
+                                          })))),
+                      ]),
                       if ((low ?? 0) > (high ?? 999))
-                        const Text('最小年龄不能大于最大年龄', style: sub)
+                        const Padding(
+                            padding: EdgeInsets.only(top: smallGap),
+                            child: Text('最小年龄不能大于最大年龄', style: sub))
                     ])),
                     actions: [
                       TextButton(
+                          style: TextButton.styleFrom(
+                              backgroundColor: panel2,
+                              foregroundColor: text,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999))),
                           onPressed: () => Navigator.pop(c, false),
                           child: const Text('清空')),
                       FilledButton(

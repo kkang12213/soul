@@ -111,11 +111,20 @@ class Login2(private val environment: Environment) {
         return redisTemplate.opsForValue()[redisKey]
     }
 
+    private val deviceLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     @PostMapping("/login")
     fun register(
         @RequestParam deviceId: String,
     ): ResponseEntity<BaseResponse<User>> {
-        val user = userMapper.selectOne(QueryWrapper<User>().eq("device_id", deviceId), false)
+        val monitor = deviceLocks.computeIfAbsent(deviceId) { Any() }
+        synchronized(monitor) {
+            return loginByDevice(deviceId)
+        }
+    }
+
+    private fun loginByDevice(deviceId: String): ResponseEntity<BaseResponse<User>> {
+        val user = userMapper.selectList(QueryWrapper<User>().eq("device_id", deviceId).orderByAsc("user_id")).firstOrNull()
         user?.let {
             if (it.deviceId.startsWith("sms:")) throw org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"请使用短信登录")
 

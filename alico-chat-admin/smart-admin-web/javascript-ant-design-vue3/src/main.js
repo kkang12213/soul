@@ -48,12 +48,11 @@ async function getLoginInfo() {
   try {
     //获取登录用户信息
     const res = await loginApi.getLoginInfo();
-    //构建系统的路由
-    let menuRouterList = res.data.menuList.filter((e) => e.path || e.frameUrl);
-    buildRoutes(menuRouterList);
+    // 先合并 Soul 运营菜单到 store，再构建路由
+    const userStore = useUserStore(store);
+    userStore.setUserLoginInfo(res.data);
+    buildRoutes(userStore.getMenuRouterList);
     initVue();
-    //更新用户信息到pinia
-    useUserStore().setUserLoginInfo(res.data);
   } catch (e) {
     message.error(e.data ? e.data.msg : e.message);
     smartSentry.captureError(e);

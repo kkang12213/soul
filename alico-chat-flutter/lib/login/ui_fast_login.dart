@@ -13,73 +13,105 @@ class UiFastLogin extends StatefulWidget {
 }
 
 class _Widget extends State<UiFastLogin> {
+  InputDecoration field(String hint, {Widget? suffix}) => InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: Color(0xffa9a6b8)),
+        filled: true,
+        fillColor: const Color(0xff23222c),
+        suffixIcon: suffix,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0x12ffffff)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0x12ffffff)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0xffff879c)),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xff14131a),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         shadowColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        foregroundColor: const Color(0xfff4f2f8),
+        title: const Text('登录', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
-      body: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
         children: [
-          Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(color: Colors.blue, borderRadius: BorderRadius.circular(20)),
-            child: Center(
-              child: Text(
-                "AlicoChat",
-                style: TextStyle(color: Colors.white),
+          const Text(
+            'AlicoChat',
+            style: TextStyle(
+              color: Color(0xfff4f2f8),
+              fontSize: 32,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '使用邮箱验证码登录',
+            style: TextStyle(color: Color(0xffa9a6b8), fontSize: 14),
+          ),
+          const SizedBox(height: 28),
+          TextField(
+            style: const TextStyle(color: Color(0xfff4f2f8)),
+            decoration: field('邮箱'),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            style: const TextStyle(color: Color(0xfff4f2f8)),
+            decoration: field(
+              '验证码',
+              suffix: TextButton(
+                onPressed: () {
+                  _sendCode();
+                },
+                child: const Text(
+                  '发送验证码',
+                  style: TextStyle(color: Color(0xffff879c), fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ),
-          Column(
-            children: [
-              Container(
-                margin: EdgeInsets.only(left: 50, right: 50),
-                child: TextField(
-                  decoration: InputDecoration(labelText: "邮箱"),
-                ),
-              ),
-              SizedBox(
-                height: 25,
-              ),
-              Container(
-                margin: EdgeInsets.only(left: 50, right: 50),
-                child: Row(children: [Flexible(child: TextField(
-                  decoration: InputDecoration(labelText: "验证码"),
-                ),), TextButton(onPressed: () {
-                  _sendCode();
-                }, child: Text("发送验证码"))
-                ],),
-              ),
-              SizedBox(
-                height: 30,
-              ),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: InkWell(
-                  child: Container(
-                    margin: EdgeInsets.only(right: 50),
-                    height: 50,
-                    width: 100,
-                    alignment: AlignmentDirectional.center,
-                    decoration: BoxDecoration(color: Colors.blue, borderRadius: BorderRadius.circular(10)),
-                    child: Text(
-                      "登录",
-                      style: TextStyle(color: Colors.white),
-                    ),
+          const SizedBox(height: 28),
+          Align(
+            alignment: Alignment.centerRight,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () {
+                _login();
+              },
+              child: Container(
+                height: 48,
+                width: 112,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xffff8ea3), Color(0xffff6f8e)],
                   ),
-                  onTap: () {
-                    _login();
-                  },
+                ),
+                child: const Text(
+                  '登录',
+                  style: TextStyle(
+                    color: Color(0xff2a1720),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ],
+            ),
           ),
-          SizedBox(),
-          SizedBox(),
         ],
       ),
     );

@@ -15,6 +15,7 @@ import dayjs from 'dayjs';
  */
 const WATER_MARK_DOM_ID = 'smart_admin_water_mark';
 let smartAdminWaterMarkIntervalId = null;
+let resizeHandler = null;
 
 /**
  *
@@ -78,16 +79,17 @@ const watermark = {
             return;
         }
 
+        watermark.clear();
+        if (!document.getElementById(id)) return;
         setWatermark(id, str);
 
         //每隔1分钟检查一次水印
-        smartAdminWaterMarkIntervalId = setInterval(() => {
-            setWatermark(id, str);
-        }, 60000);
-
-        window.onresize = () => {
+        resizeHandler = () => {
+            if (!document.getElementById(id)) return watermark.clear();
             setWatermark(id, str);
         };
+        smartAdminWaterMarkIntervalId = setInterval(resizeHandler, 60000);
+        window.addEventListener('resize', resizeHandler);
     },
     // 清空水印
     clear: function () {
@@ -96,7 +98,8 @@ const watermark = {
             watermarkDom.remove();
         }
 
-        window.removeEventListener('resize', setWatermark);
+        window.removeEventListener('resize', resizeHandler);
+        resizeHandler = null;
         if (smartAdminWaterMarkIntervalId) {
             clearInterval(smartAdminWaterMarkIntervalId);
             smartAdminWaterMarkIntervalId = null;

@@ -1,17 +1,19 @@
 <template>
   <context-holder/>
-  <a-button type="primary" style="margin-bottom: 10px" @click="addBanner">添加</a-button>
+  <div class="soul-banner-card">
+  <div class="soul-banner-title">Banner 列表</div>
+  <a-button type="primary" style="margin-bottom: 14px" @click="addBanner">添加</a-button>
 
   <a-table :columns="columns" :data-source="dataList">
 
     <template #bodyCell="{ column, record }">
 
       <template v-if="column.key === 'picture'">
-        <a-image :src="record.picture" :height="100"/>
+        <a-image class="soul-banner-thumb" :src="record.picture" :width="200" :height="80"/>
       </template>
 
       <template v-if="column.key === 'url'">
-        <a>{{ record.url }}</a>
+        <a class="soul-banner-link">{{ record.url }}</a>
       </template>
       <template v-if="column.key === 'action'">
         <a-button type="primary" style="margin-left: 0px" @click="switchOpenDrawer(record)">编辑
@@ -27,6 +29,7 @@
     </template>
 
   </a-table>
+  </div>
   <a-drawer
       width="500"
       v-model:open="openDrawer"
@@ -51,7 +54,7 @@
         >
           <a-button>
             <upload-outlined/>
-            Click to Upload
+            上传图片
           </a-button>
         </a-upload>
       </a-row>
@@ -92,20 +95,22 @@ const drawerTitle = ref("")
 
 function addBanner() {
   currentData.value = {picture: "", url: "", id: -1}
-  drawerTitle.value = "添加轮播图"
+  drawerTitle.value = "添加 Banner"
   openDrawer.value = true
 }
 
 function switchOpenDrawer(data) {
-  drawerTitle.value = "编辑轮播图"
+  drawerTitle.value = "编辑 Banner"
   openDrawer.value = !openDrawer.value
-  currentData.value = data
+  currentData.value = { ...data }
 }
 
+let listVersion = 0
 async function getList() {
+  const version = ++listVersion
   try {
     var response = await getRequest("/getBanners")
-    dataList.value = response.data
+    if (version === listVersion) dataList.value = response.data
   } catch (e) {
     smartSentry.captureError(e)
   }
@@ -113,13 +118,16 @@ async function getList() {
 
 async function uploadFile(event) {
   try {
+    if (!oss) await initOSS()
     // object表示上传到OSS的文件名称。
     // file表示浏览器中需要上传的文件，支持HTML5 file和Blob类型。
     const result = await oss.put("admin/banner/" + event.file.name, event.file)
     fileList.value = []
     currentData.value.picture = result.url
   } catch (e) {
-    console.error('error: %j', e);
+    fileList.value = []
+    messageApi.error('图片上传失败，请重试')
+    smartSentry.captureError(e)
   }
 }
 
@@ -137,9 +145,7 @@ async function submit() {
     })
     messageApi.info('提交成功')
     openDrawer.value = false
-    if (currentData.value.id === -1) {
-      dataList.value.unshift(currentData.value)
-    }
+    await getList()
   } catch (e) {
     smartSentry.captureError(e)
   } finally {
@@ -152,7 +158,8 @@ async function deleteBanner(data) {
     deleteLoading.value = true
     let response = await postRequest("/deleteBanner", {id: data.id})
     messageApi.info("已删除")
-    delete dataList.value[dataList.value.indexOf(data)]
+    ++listVersion
+    dataList.value = dataList.value.filter(item => item.id !== data.id)
   } catch (e) {
     smartSentry.captureError(e)
   } finally {
@@ -190,7 +197,6 @@ async function initOSS() {
 }
 
 onMounted(() => {
-  initOSS()
   getList()
 })
 const columns = [
@@ -212,3 +218,24 @@ const columns = [
 
 const fileList = ref([]);
 </script>
+
+<style scoped lang="less">
+:deep(.ant-table-thead > tr > th) {
+  background: #f7f5fb !important;
+  color: #5d596b;
+  font-weight: 600;
+}
+:deep(.ant-btn-primary) {
+  background: linear-gradient(135deg, #ff8ea3, #f26f8d);
+  border: none;
+}
+.soul-banner-card {
+  background: #fff;
+  border: 1px solid #f0eef4;
+  border-radius: 16px;
+  padding: 18px 20px 8px;
+}
+.soul-banner-title { font-size: 18px; font-weight: 700; margin-bottom: 12px; }
+:deep(.soul-banner-thumb), :deep(.ant-image-img) { border-radius: 12px; object-fit: cover; }
+.soul-banner-link { color: #e0414f; }
+</style>

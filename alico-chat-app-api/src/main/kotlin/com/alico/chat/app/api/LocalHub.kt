@@ -26,9 +26,37 @@ class LocalHub(private val ads:LocalAds,private val db:JdbcTemplate,private val 
             fail("当前无法互动")
     }
 
+    private fun invisible(id:Int) = db.queryForList("""SELECT u.user_id FROM oc_user u
+        JOIN local_relation r ON r.owner=u.user_id AND r.peer=u.user_id AND r.kind='invisible'
+        WHERE u.user_id=? AND u.vip=1 AND u.vip_expire_time>UNIX_TIMESTAMP()""",id).isNotEmpty()
+
+    @PostMapping("/invisible")
+    @Transactional
+    fun setInvisible(@RequestParam active:Boolean):Map<String,Boolean> {
+        val id=user()
+        val member=db.queryForObject("SELECT IF(vip=1 AND vip_expire_time>UNIX_TIMESTAMP(),1,0) FROM oc_user WHERE user_id=? FOR UPDATE",Int::class.java,id)==1
+        if(active){
+            requireEnabled("visit")
+            if(!member) fail("仅有效会员可开启隐身访问")
+            db.update("INSERT IGNORE INTO local_relation(owner,peer,kind) VALUES (?,?,'invisible')",id,id)
+        } else db.update("DELETE FROM local_relation WHERE owner=? AND peer=? AND kind='invisible'",id,id)
+        return mapOf("active" to active)
+    }
+
+    @GetMapping("/earnings")
+    fun earnings():List<Map<String,Any?>> {
+        requireEnabled("ledger")
+        return db.queryForList("""SELECT kind, COUNT(*) AS entries, SUM(amount) AS total,
+            SUM(IF(created_at>=CURDATE(),amount,0)) AS today,
+            SUM(IF(created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01'),amount,0)) AS monthTotal
+            FROM local_ledger WHERE user_id=? AND kind IN ('单条解锁收入','私聊入口收入') AND amount>0
+            GROUP BY kind ORDER BY kind""",user())
+    }
+
     fun summary(id:Int):Map<String,Any> {
         db.update("INSERT IGNORE INTO local_invite(uid,code) VALUES (?,?)",id,UUID.randomUUID().toString().take(8)+UUID.randomUUID().toString().take(4))
         return mapOf(
+            "invisible" to invisible(id),
             "invite" to db.queryForMap("SELECT code,inviter,(SELECT COUNT(*) FROM local_invite WHERE inviter=?) AS total FROM local_invite WHERE uid=?",id,id),
             "relations" to db.queryForList("""SELECT IF(owner=?,peer,owner) AS uid,IF(owner=?,kind,CONCAT('in_',kind)) AS kind,
                 DATE_FORMAT(touched,'%m-%d %H:%i') AS stamp FROM local_relation
@@ -73,7 +101,7 @@ class LocalHub(private val ads:LocalAds,private val db:JdbcTemplate,private val 
                 db.update("DELETE FROM local_relation WHERE owner=? AND peer=? AND kind=?",id,peer,kind.removePrefix("un"))
             } else {
                 if(kind!="block") allowed(id,peer)
-                if (kind=="visit" && !enabled("visit")) return mapOf("ok" to true)
+                if (kind=="visit" && (!enabled("visit") || invisible(id))) return mapOf("ok" to true)
                 if (kind=="pin" || kind=="mute") {
                     if (db.queryForList("""SELECT id FROM local_message m WHERE
                         ((sender=? AND recipient=?) OR (sender=? AND recipient=?))

@@ -58,6 +58,12 @@ class Blog {
         localHub?.requireEnabled("feed")
         localHub?.requireEnabled("comment")
         val activity = activityMapper.selectById(activityId)
+        if (activity == null || (localHub != null && activity.isHidden != 0)) {
+            throw org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST,
+                "动态不可用"
+            )
+        }
         val toUser = userMapper.selectById(activity.userId)
         val activityComment = com.alico.chat.app.sql.bean.ActivityComment(
             userId = securityUser?.user?.userId ?: 0,
@@ -95,6 +101,13 @@ class Blog {
         if (likes != null) {
             activityLikeMapper.deleteById(likes)
         } else {
+            val activity = activityMapper.selectById(activityId)
+            if (activity == null || (localHub != null && activity.isHidden != 0)) {
+                throw org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "动态不可用"
+                )
+            }
             localHub?.requireEnabled("feed")
             localHub?.requireEnabled("likePost")
             activityLikeMapper.insert(

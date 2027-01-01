@@ -1,7 +1,7 @@
 <template>
-  <a-layout class="admin-layout" style="min-height: 100%">
+  <a-layout class="admin-layout soul-admin-shell" style="min-height: 100%">
     <!-- 侧边菜单 side-menu -->
-    <a-layout-sider class="side-menu" :width="sideMenuWidth" :collapsed="collapsed" :theme="theme">
+    <a-layout-sider class="side-menu soul-side" :width="sideMenuWidth" :collapsed="collapsed" :theme="theme">
       <!-- 左侧菜单 -->
       <SideMenu :collapsed="collapsed" />
     </a-layout-sider>
@@ -281,4 +281,24 @@
     display: flex;
     justify-content: center;
   }
+
+.soul-admin-shell {
+  :deep(.soul-side),
+  :deep(.side-menu) {
+    background: #14131a !important;
+  }
+  :deep(.soul-side .ant-menu),
+  :deep(.side-menu .ant-menu) {
+    background: #14131a !important;
+    color: #cfcbda;
+  }
+  :deep(.soul-side .ant-menu-item-selected),
+  :deep(.side-menu .ant-menu-item-selected) {
+    background: rgba(255, 135, 156, 0.16) !important;
+    color: #ff879c !important;
+  }
+  :deep(.admin-layout-content) {
+    background: #f5f3f8;
+  }
+}
 </style>

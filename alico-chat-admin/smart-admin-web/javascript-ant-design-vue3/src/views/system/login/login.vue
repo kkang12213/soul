@@ -10,51 +10,21 @@
 -->
 <template>
   <div class="login-container" >
-    <div class="box-item desc" v-show="false">
-      <div class="welcome" >
-        <p>欢迎登录 SmartAdmin V3</p>
-        <!-- <p class="desc">
-          SmartAdmin 是由 河南·洛阳
-          <a target="_blank" href="https://www.1024lab.net" style="color: white; weight: bolder; font-size: 15px; text-decoration: underline"
-            >1024创新实验室（1024Lab）</a
-          >
-          基于SpringBoot + Sa-Token + Mybatis-Plus 和 Vue3 + Vite5 + Ant Design Vue 4 (同时支持JavaScript和TypeScript双版本)
-          以「高质量代码」为核心，「简洁、高效、安全」的快速开发平台。
-          <br />
-          <br />
-          <span class="setence">
-            致伟大的开发者 ：
-            <br />
-            &nbsp;&nbsp;&nbsp;&nbsp;我们希望用一套漂亮优雅的代码和一套整洁高效的代码规范，让大家在这浮躁的世界里感受到一股把代码写好的清流 !
-            <br />
-            保持谦逊，保持学习，热爱代码，更热爱生活 !<br />
-            永远年轻，永远前行 !<br />
-            <span class="author">
-              <a target="_blank" href="https://zhuoda.vip" style="color: white; font-size: 13px; text-decoration: underline">
-                1024创新实验室-主任：卓大
-              </a>
-            </span>
-          </span>
-        </p> -->
-      </div>
-      <div class="app-qr-box">
-        <div class="app-qr">
-          <img :src="zhuoda" />
-          <span class="qr-desc"> 加微信，骚扰卓大 :) </span>
-        </div>
-        <div class="app-qr">
-          <img :src="gzh" />
-          <div class="qr-desc-marquee">
-            <div class="marquee">
-              <span>关注：六边形工程师，分享：赚钱、代码、生活</span>
-            </div>
-          </div>
+    <div class="box-item desc">
+      <div class="brand-row"><span class="mark">🪐</span><span>Soul 管理后台</span></div>
+      <div>
+        <div class="hero">让每一次相遇<br />都被认真对待</div>
+        <div class="sub">用户 · 会员 · 礼物 · 广告 · 审核，一站式本地运营</div>
+        <div class="faces">
+          <span class="face">🐳</span><span class="face">🦊</span><span class="face">🐼</span><span class="face">🐱</span><span class="face">🐧</span>
         </div>
       </div>
+      <div class="foot">仅用于隔离的本地测试环境</div>
     </div>
     <div class="box-item login">
       <img class="login-qr" :src="loginQR" v-show="false"/>
-      <div class="login-title">登录AlicoChat</div>
+      <div class="login-title">登录 AlicoChat</div>
+      <div class="login-sub">请使用管理员账号登录</div>
       <a-form ref="formRef" class="login-form" :model="loginForm" :rules="rules">
         <a-form-item name="loginName">
           <a-input v-model:value.trim="loginForm.loginName" placeholder="请输入用户名" />
@@ -73,7 +43,7 @@
         </a-form-item>
         <a-form-item>
           <a-checkbox v-model:checked="rememberPwd">记住密码</a-checkbox>
-          <span> ( 账号：admin, 密码：123456)</span>
+
         </a-form-item>
         <a-form-item>
           <div class="btn" @click="onLogin">登录</div>
